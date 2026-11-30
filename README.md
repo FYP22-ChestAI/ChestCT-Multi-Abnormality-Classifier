@@ -51,11 +51,42 @@ python scripts/model/check_encoder.py --run train-sharp
 python scripts/model/encode_volumes.py --run train-sharp
 ```
 
+## Control panel (Streamlit)
+
+Every script can also be run from a browser UI. It shows each step in pipeline order, with every argument
+pre-filled with the value the script would use anyway, read from the same YAML configs. Hover over ⓘ on a
+field to see what it means and which config the default comes from. Change only what you need: the
+page shows the exact command (only changed arguments are added). **Run** starts it as a background job
+that keeps going if the browser is closed. **Jobs** shows live logs and a Stop button, and **Results**
+compares finished experiments.
+
+```bash
+python -m pip install -e ".[ui]"
+```
+```bash
+streamlit run app/main.py
+```
+
+**Run whole pipeline** does every step in one click: choose the run, the experiments and the seeds. Each
+step is checked against what is already saved (worklist, ingested chunks, manifest, QC report, splits,
+embeddings, trained runs by config hash, evaluations), and only the missing steps run, in order, as one
+background job that stops at the first failure. Settings you changed on a step's own page are used too.
+
+On the server, open it from your laptop through an SSH tunnel (`ssh -L 8501:localhost:8501 <server>`,
+then http://localhost:8501). Job logs go to `outputs/ui_jobs/`.
+
+To add a script: give it a module-level `build_parser()` (like `scripts/model/train_mil.py`), then add one
+`ScriptSpec` to [app/registry.py](app/registry.py). Its fields are read from the parser. Optional extras:
+plain-language labels and tooltips in [app/arg_docs.yaml](app/arg_docs.yaml), and a defaults resolver in
+`app/defaults.py`. New experiment YAMLs, runs and encoders appear in the dropdowns automatically. To make
+a new script part of the one-click pipeline, also add a `Stage` to `app/pipeline.py` and a status check
+("is it done?") to `app/status.py`.
+
 ## Project layout
 
 ```
 configs/preprocessing.yaml        all defaults (paths, sources, ingest, split, preprocess, QC)
-configs/model/                    encode.yaml (stage-2 defaults), encoders/<name>.yaml (one backbone each),
+configs/model/                    encode.yaml (stage-2 defaults), clinical.yaml (clinical evaluation), encoders/<name>.yaml (one backbone each),
                                   experiments/<name>.yaml (stages 3+4: ABMIL, per-label ABMIL, mean-pool baseline)
 docs/preprocessing/               README.md (how to run) and data_contract.md (what comes out)
 docs/model/                       README.md (how to run stage 2) and architecture.md (stages, store format, roadmap)
@@ -85,13 +116,17 @@ src/ct_model/                     the model side (stages 2-4)
   aggregators/ heads/ models/     stage 3 (ABMIL, mean pool; query MIL TODO) and 4 (linear head), composed
   training/                       experiment config, losses, metrics, trainer, evaluation, experiment records
   explain/                        optional evidence: exact slice contributions, in-slice Grad-CAM
+  clinical/                       clinical evaluation of every phase: operating points from val, false labels /
+                                  missed findings per scan, sharp-vs-soft decision changes, calibration, label gate
 scripts/preprocessing/            make_worklist.py, ingest.py, merge_manifests.py, qc_report.py, assign_splits.py,
                                   make_kernel_table.py, kernel_survey.py
 scripts/model/                    encode_volumes.py, check_encoder.py, train_mil.py, evaluate_mil.py,
-                                  summarize_experiments.py, explain_volume.py
-tests/preprocessing/, tests/model/  pytest, synthetic data and fake backends: no download or network needed
+                                  clinical_report.py, summarize_experiments.py, explain_volume.py
+app/                              Streamlit control panel: registry.py (scripts by phase), one generic page per script,
+                                  background jobs (outputs/ui_jobs/), results viewer
+tests/preprocessing/, tests/model/, tests/ui/  pytest, synthetic data and fake backends: no download or network needed
 notebooks/                        Colab notebooks for trying the pipeline on a small sample; encoder_embeddings_report,
-                                  mil_training_report, evidence_viewer
+                                  experiments_report, clinical_report, evidence_viewer
 ```
 
 ## Setup notes
