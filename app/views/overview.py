@@ -1,0 +1,95 @@
+"""Start page: what the project does, where each phase got to, the best model, and where to go next."""
+from __future__ import annotations
+
+import pandas as pd
+import streamlit as st
+
+from app import charts, ui
+from app.phase3 import MILESTONES
+
+st.markdown("# ChestAI")
+st.markdown("##### Resource-efficient multi-abnormality classification of chest CT")
+st.caption("A CT foundation model (DALE-CT-2S, fine-tuned with LoRA in Phase 2) encodes axial slices; an "
+           "attention-based multiple-instance classifier reads the stack and scores 18 findings at once. Phase 3 "
+           "(LASS) chooses which slices to encode, so the expensive encoder runs on about a tenth of them. The "
+           "clinical report turns each score into **present**, **uncertain** (a person should look) or **absent**.")
+
+r = ui.results()
+models = ui.models()
+if r is None or not models:
+    st.stop()
+by_hash = {m.hash8: m for m in models}
+p3 = ui.phase3()
+data = ui.dataset()
+
+best = models[0]
+m = st.columns(5)
+m[0].metric("Trained configurations", len(models), border=True)
+m[1].metric("Training runs (seeds)", int((r.runs["status"] == "finished").sum()), border=True)
+m[2].metric("Slice-selection configurations", len(p3.rows) if p3 else "–", border=True,
+            help="Phase 3: every method and budget, heads retrained on the chosen slices (5 seeds each).")
+if data is not None:
+    scans, findings, _ = data
+    counts = scans["split"].value_counts()
+    m[3].metric("CT scans (train / val / test)", f"{len(scans):,}", border=True,
+                help=" · ".join(f"{s}: {int(counts.get(s, 0)):,}" for s in ("train", "val", "test")))
+    m[4].metric("Findings per scan", len(findings), border=True)
+
+left, right = st.columns([2, 3], gap="large")
+with left:
+    with st.container(border=True):
+        st.markdown("**Best model on the test set (all slices)**")
+        st.markdown(f"### {best.label}")
+        a, b = st.columns(2)
+        a.metric("Macro AUROC", f"{best.score:.4f}" if best.score is not None else "–",
+                 help="Seed ensemble (the seeds' probabilities averaged), as in the progress reports.")
+        b.metric("Macro AUPRC", f"{best.ensemble_auprc:.4f}" if best.ensemble_auprc is not None else "–")
+        card = ui.ensemble_reports(r)
+        if best.config_hash in card.index:
+            c = card.loc[best.config_hash]
+            a, b = st.columns(2)
+            a.metric("False alarms / scan", f"{c['report_fp_per_scan']:.2f}",
+                     help="Findings called present that the report does not mention, per scan.")
+            b.metric("Findings passing the clinical gate",
+                     f"{int(c['labels_supported'])} of {len(data[1]) if data is not None else 18}",
+                     help="Every rule of the per-finding clinical gate met (see Evaluation criteria).")
+        st.caption(f"`{best.name}` · config `{best.hash8}` · {len(best.seeds)} seeds")
+
+    if p3 is not None:
+        pick = p3.row(p3.pick)
+        with st.container(border=True):
+            st.markdown("**Phase 3: LASS slice selection (carried forward)**")
+            a, b, c = st.columns(3)
+            a.metric("Encoder compute", f"{pick['flops']:.1f} %", help="Of Phase 2, which encodes every slice.")
+            b.metric("Slices encoded", f"{pick['slices']:.1f}", help="Per scan on average, of ~226.")
+            c.metric("Macro AUROC", f"{pick['auroc']:.4f}", delta=f"{pick['d_au']:+.4f} vs Phase 2",
+                     delta_color="off", delta_arrow="off")
+            st.caption(f"{pick['method']}, budget {int(pick['k'])}. {pick['exit_rate']:.0%} of scans stop after the "
+                       "first half of the budget.")
+
+    for page, label, icon in [("views/dataset.py", "Dataset", ":material/database:"),
+                              ("views/compare.py", "Compare models", ":material/leaderboard:"),
+                              ("views/selection.py", "Slice selection (Phase 3)", ":material/filter_list:"),
+                              ("views/criteria.py", "Evaluation criteria", ":material/rule:"),
+                              ("views/predict.py", "Predict a scan", ":material/radiology:")]:
+        st.page_link(page, label=f"**{label} →**", icon=icon)
+
+with right:
+    steps = [{"step": f"{phase}|{what}", "phase": phase, "auroc": by_hash[h].score, "compute": "100 % compute"}
+             for phase, what, h in MILESTONES if h in by_hash and by_hash[h].score is not None]
+    if p3 is not None:
+        pick = p3.row(p3.pick)
+        steps.append({"step": "Phase 3|LASS (ours)", "phase": "Phase 3", "auroc": float(pick["auroc"]),
+                      "compute": f"{pick['flops']:.1f} % compute"})
+    if steps:
+        st.markdown("**Where the project stands**")
+        st.altair_chart(charts.phase_progress(pd.DataFrame(steps)), width="stretch")
+        st.caption("Test macro AUROC of each phase's main model (5-seed ensemble, 3,037 test scans). Phase 3 keeps "
+                   "most of the Phase-2 accuracy at about a tenth of the encoder compute.")
+    tested = [mm for mm in models if mm.score is not None]
+    if tested:
+        frame = pd.DataFrame([{"model": mm.label, "mean": mm.score, "std": float("nan"), "seeds": len(mm.seeds)}
+                              for mm in tested])
+        st.markdown("**Test macro AUROC by model (all slices)**")
+        st.altair_chart(charts.metric_bars(frame, "macro_auroc", "Macro AUROC (test, seed ensemble)"),
+                        width="stretch")
