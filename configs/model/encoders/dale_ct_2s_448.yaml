@@ -1,6 +1,7 @@
 # ABLATION of dale_ct_2s.yaml (step 4 of the pre-slice-selection plan): identical except the 224 x 224 cache slices are
-# upsampled to 448 x 448 before the backbone. No new information, but DALE (trained at 512, 32 x 32 tokens) then sees
-# anatomy at roughly its native token scale -- small findings span more tokens. About 4-5x the encode time.
+# upsampled to 448 x 448 before the backbone. No new information (bilinear upsampling of the 224 cache), so this is not a
+# real resolution test. It lost (test AUROC 0.779 vs 0.793). The DALE-CT paper (Appendix F, Table XI) shows DALE-CT-2S was
+# pretrained on 256 / 144 crops and does best at body-cropped 256, worse at full 512. About 4-5x the encode time.
 #   python scripts/model/encode_volumes.py --encoder dale_ct_2s_448 --run train-sharp-5800
 # DALE-CT-2S (CC BY-NC-SA 4.0): https://huggingface.co/Kentucky-Open-Science/DALE-CT-2S
 

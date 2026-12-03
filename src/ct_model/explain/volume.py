@@ -93,9 +93,9 @@ def open_explainer(exp_dir: str | Path, device: str = "cpu", source: str | None 
 
 
 def plot_label(ev: SliceEvidence, label: str, hu_volume: np.ndarray, heatmaps: list[SliceHeatmap] | None = None,
-               k: int = 5, true_value: float | None = None, window=(-1000, 400)):
+               k: int = 5, true_value: float | None = None, window=(-1000, 400), clinical=None):
     """One figure: the label's per-slice contribution along z, then its top-``k`` slices (lung window),
-    with heatmap overlays when given."""
+    with heatmap overlays when given. ``clinical`` adds the report's present / uncertain / absent line."""
     import matplotlib.pyplot as plt
 
     c = ev.label_names.index(label)
@@ -114,6 +114,9 @@ def plot_label(ev: SliceEvidence, label: str, hu_volume: np.ndarray, heatmaps: l
     title = f"{label}: p = {ev.probs[c]:.3f}" + (f" (val threshold {thr:.3f} -> {'positive' if ev.predicted[c] else 'negative'})" if not np.isnan(thr) else "")
     if true_value is not None and not np.isnan(true_value):
         title += f"; label in manifest: {int(true_value)}"
+    if clinical is not None:  # (state, calibrated p, report threshold, rule-out threshold)
+        state, p_cal, hi, lo = clinical
+        title += f"\nreport output: {state} (calibrated p {p_cal:.3f}; present >= {hi:.3f}, absent < {lo:.3f})"
     ax.set_title(title)
     for j, s in enumerate(top):
         a = fig.add_subplot(grid[1, j])

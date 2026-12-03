@@ -108,8 +108,11 @@ def read_value(page: str, arg: ArgSpec, options: list[str] | None) -> Any:
     key = f"{page}::{arg.dest}"
     if key not in st.session_state:
         return None
+    raw = st.session_state[key]
     try:
-        return _from_widget(arg, st.session_state[key], widget_kind(arg, options))
+        # options are not known yet on the first pass: a list in state is a multiselect, whatever the guess
+        kind = "multi" if isinstance(raw, list) else widget_kind(arg, options)
+        return _from_widget(arg, raw, kind)
     except (TypeError, ValueError):
         return None
 

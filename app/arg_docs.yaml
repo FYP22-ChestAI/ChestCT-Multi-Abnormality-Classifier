@@ -266,7 +266,8 @@ scripts:
   adapt-encoder:
     adapt_config:
       label: Adaptation config
-      help: A file in `configs/model/adapt/`: base encoder, LoRA size, slices per volume, consistency weights, optimiser.
+      help: >-
+        A file in `configs/model/adapt/`: base encoder, LoRA size, slices per volume, consistency weights, optimiser.
     init_from:
       label: Start from (phase-1 run)
       help: >-
@@ -326,7 +327,10 @@ scripts:
       help: A volume the run has predictions for.
     labels:
       label: Findings to explain
-      help: Empty = the findings predicted positive at the val thresholds.
+      help: Empty = the findings predicted positive at the val thresholds (or all of them with *All findings*).
+    all_labels:
+      label: All findings (absent ones too)
+      help: Explain every finding, including those the model says are absent. Slow with heatmaps (18 findings).
     top_k:
       label: Top slices
       help: How many highest-contribution slices to show per finding.

@@ -8,6 +8,7 @@ from app.argspec import FLAG, command_args, display_command, missing_required
 from app.commands import flat, resolve, script_info
 from app.jobs import list_jobs, start_job
 from app.registry import ScriptSpec
+from app.views.explain import explain_results
 from app.views.jobs import job_panel
 
 
@@ -126,6 +127,8 @@ def script_page(spec: ScriptSpec) -> None:
             _start(spec, cmd)
 
     jobs = list_jobs(spec.script)
+    if spec.key == "explain-volume":
+        explain_results(values.get("experiment_dir"), values.get("volume_id"), values.get("labels"))
     if jobs:
         st.subheader("Latest run of this script")
         chosen = st.session_state.get(f"{spec.key}::job")
