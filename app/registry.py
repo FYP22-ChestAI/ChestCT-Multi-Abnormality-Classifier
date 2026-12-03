@@ -18,6 +18,7 @@ PHASES = [
     "2 · Encode slices (stage 2)",
     "3 · Train & evaluate (stages 3–4)",
     "4 · Adapt the encoder (phase 2)",
+    "5 · Slice selection (phase 3)",
 ]
 
 
@@ -35,7 +36,7 @@ class ScriptSpec:
     choices: dict[str, Callable[[dict], list[str]]] = field(default_factory=dict)
 
 
-_PRE, _ENC, _TRAIN, _ADAPT = PHASES
+_PRE, _ENC, _TRAIN, _ADAPT, _SELECT = PHASES
 
 SCRIPTS: list[ScriptSpec] = [
     # ---------------------------------------------------------------- 1 · preprocessing
@@ -104,7 +105,8 @@ SCRIPTS: list[ScriptSpec] = [
                icon=":material/cloud_upload:", optional=True, essential=("dry_run", "name", "refresh")),
     ScriptSpec("explain-volume", _TRAIN, "Explain a volume", "scripts/model/explain_volume.py",
                "Optional evidence for one volume: slice contributions and Grad-CAM heatmaps.",
-               icon=":material/visibility:", optional=True, essential=("experiment_dir", "volume_id", "labels"),
+               icon=":material/visibility:", optional=True,
+               essential=("experiment_dir", "volume_id", "labels", "all_labels", "heatmaps"),
                defaults=d.trained_run_defaults,
                choices={"experiment_dir": c.experiment_dirs, "volume_id": c.volume_ids, "labels": c.labels,
                         "run": c.runs}),
@@ -114,6 +116,13 @@ SCRIPTS: list[ScriptSpec] = [
                "Hours on the GPU; resumable. Then encode its store and train / evaluate on it as usual.",
                icon=":material/tune:", essential=("adapt_config", "init_from", "seed"),
                choices={"adapt_config": c.adapt_configs, "init_from": c.experiment_dirs, "run": c.runs}),
+    # ---------------------------------------------------------------- 5 · slice selection
+    # TODO(phase 3.7): the form reads only --options, and phase3.py works through sub-commands (scout-cache,
+    # teacher, train-scout, select, two-stage, experiment, compare, ...): run it from a terminal until then.
+    ScriptSpec("phase3", _SELECT, "Slice selection (LASS)", "scripts/model/phase3.py",
+               "Phase 3: scout, teacher, selectors and the comparison table. Sub-commands -- run from a terminal "
+               "(see docs/model/README.md, \"Phase 3\"); heads then train with Train on a selection experiment.",
+               icon=":material/filter_alt:", optional=True, essential=("reference",)),
 ]
 
 

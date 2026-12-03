@@ -42,7 +42,7 @@ class HUVolumeDataset(Dataset):
                 raise ValueError(f"expected an int16 (N, H, W) volume, got {volume.dtype} {volume.shape}")
             if volume.shape[0] != rec.n_slices:
                 raise ValueError(f"cache has {volume.shape[0]} slices, the manifest says {rec.n_slices}")
-            idx = self.sampler(volume.shape[0], np.random.default_rng((self.seed, i)))
+            idx = self.sampler(volume.shape[0], np.random.default_rng((self.seed, i)), volume_id=rec.volume_id)
             # read into memory (a copy), so the tensor owns its data and the cache file is not held open
             slices = np.array(volume) if self.sampler.mode == "all" else volume[idx]
             item["hu"] = torch.from_numpy(slices)
@@ -95,7 +95,7 @@ class EmbeddingBagDataset(Dataset):
     def __getitem__(self, i: int) -> dict:
         rec = self.records[i]
         emb = self.bag(i)
-        idx = self.sampler(emb.shape[0], np.random.default_rng((self.seed, self.epoch, i)))
+        idx = self.sampler(emb.shape[0], np.random.default_rng((self.seed, self.epoch, i)), volume_id=rec.volume_id)
         labels = np.asarray(rec.labels, dtype=np.float32)
         if self.label_index is not None:
             labels = labels[self.label_index]

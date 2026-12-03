@@ -1,11 +1,17 @@
 """L2 evidence: WHERE inside a slice the model looked for a label -- post hoc, on demand.
 
-Grad-CAM (Selvaraju et al., ICCV 2017) applied to the ViT's last-block patch tokens:
+Gradient x activation per patch (the element-wise form of Grad-CAM, Selvaraju et al., ICCV 2017) on the tokens
+entering the ViT's last block:
 
     1. re-encode the slice's HU with the frozen stage-2 encoder, keeping the graph;
     2. put that embedding back into the volume's stored bag and run the trained classifier;
-    3. back-propagate label c's logit to the last block's output tokens T (P patches x D);
-    4. alpha = mean over patches of dlogit/dT;  cam_p = ReLU(sum_d alpha_d T_{p,d});
+    3. back-propagate label c's logit to the tokens T (P patches x D) that enter the LAST block (= the output
+       of the one before it). The output of the last block is not usable with CLS pooling: only its CLS token
+       reaches the embedding, so every patch token there has an exactly zero gradient and the map is empty;
+    4. cam_p = ReLU(sum_d T_{p,d} * dlogit/dT_{p,d}). Classic Grad-CAM weights the channels by the mean gradient
+       over patches instead (alpha_d), which on this encoder lights up the background and body outline (the
+       tokens there have a huge norm) rather than the chest; the per-patch form stays on the anatomy and its
+       top patches change the logit far more than random ones (deletion_check);
     5. reshape to the patch grid (14 x 14 for 224 / 16), upsample to the slice, scale to [0, 1].
 
 Before any map is made, the re-encoded embedding must match the stored one (cosine >= ``min_cosine``):
@@ -59,15 +65,15 @@ def _patch_size(vit) -> tuple[int, int]:
 
 
 def _forward_with_tokens(encoder, x: torch.Tensor):
-    """(embedding (1, D), last-block tokens (1, T, D) with .grad retained)."""
+    """(embedding (1, D), tokens entering the last block (1, T, D) with .grad retained)."""
     vit = _vit(encoder)
     captured = {}
 
-    def hook(_module, _inputs, output):
-        output.retain_grad()
-        captured["tokens"] = output
+    def hook(_module, inputs):  # the tokens entering the last block: its attention is what mixes patches into CLS
+        inputs[0].retain_grad()
+        captured["tokens"] = inputs[0]
 
-    handle = vit.blocks[-1].register_forward_hook(hook)
+    handle = vit.blocks[-1].register_forward_pre_hook(hook)
     try:
         emb = encoder.embed(x)
     finally:
@@ -109,7 +115,7 @@ def slice_heatmap(model: VolumeClassifier, encoder, bag: np.ndarray, hu_slice: n
     n_prefix = vit.num_prefix_tokens
     t = tokens.detach()[0, n_prefix:]          # (P, D)
     g = tokens.grad.detach()[0, n_prefix:]      # (P, D)
-    cam = F.relu((t * g.mean(dim=0)).sum(dim=-1))
+    cam = F.relu((t * g).sum(dim=-1))
     ph, pw = _patch_size(vit)
     gh, gw = x.shape[-2] // ph, x.shape[-1] // pw
     if gh * gw != cam.numel():

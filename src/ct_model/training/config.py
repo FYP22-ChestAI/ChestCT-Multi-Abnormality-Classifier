@@ -27,6 +27,9 @@ class DataSection:
     labels: tuple[str, ...] | None = None  # label names without "label_"; null = every label of the manifest
     qc_passed_only: bool = True
     train_slice_sampler: dict = field(default_factory=lambda: {"mode": "all"})  # bag augmentation (SliceSampler)
+    # which slices VAL (model selection, thresholds) and every later evaluation see; deterministic only.
+    # Phase 3: the slice selector under test (e.g. uniform_k, or mode selected with a selection file)
+    eval_slice_sampler: dict = field(default_factory=lambda: {"mode": "all"})
     preload: bool = True  # bags in RAM (~0.47 MB per volume)
 
     def __post_init__(self) -> None:
@@ -35,6 +38,9 @@ class DataSection:
         if self.labels is not None:
             self.labels = tuple(self.labels)
         SliceSampler(**self.train_slice_sampler)  # validates
+        if not SliceSampler(**self.eval_slice_sampler).deterministic:
+            raise ValueError(f"eval_slice_sampler must be deterministic (all, stride, uniform_k, selected without "
+                             f"jitter), got {self.eval_slice_sampler}")
 
 
 @dataclass

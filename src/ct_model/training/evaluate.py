@@ -29,6 +29,7 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
+from ..data.slices import SliceSampler
 from ..utils.device import resolve_device
 from ..utils.log import say
 from . import metrics as M
@@ -78,7 +79,7 @@ def evaluate_experiment(exp_dir: str | Path, *, split: str = "test", source: str
         shutil.rmtree(out)
     ensure_dir(out)
 
-    dataset = data.dataset(split, kernel_classes, preload=True)
+    dataset = data.dataset(split, kernel_classes, preload=True, sampler=SliceSampler(**cfg.data.eval_slice_sampler))
     log(f"evaluating {trained.run_info['run_id']} on {data.run.source}/{data.run.name} {split}: {len(dataset)} volumes")
     probs, _ = predict(trained.model, dataset, dev)
     y = dataset.labels()

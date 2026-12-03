@@ -53,15 +53,16 @@ def test_gradcam_matches_independent_autograd(setup):
     vit = enc.model
     x = enc.input_transform(torch.from_numpy(hu[4:5]))
     tokens = {}
-    handle = vit.blocks[-1].register_forward_hook(lambda m, i, o: tokens.setdefault("t", o))
+    handle = vit.blocks[-1].register_forward_pre_hook(lambda m, i: tokens.setdefault("t", i[0]))
     emb = enc.embed(x.requires_grad_(True))
     handle.remove()
     full = torch.cat([torch.from_numpy(bag[:4]), emb, torch.from_numpy(bag[5:])])[None]
     logit = model(full, torch.ones(1, 6, dtype=torch.bool)).logits[0, 0]
     (grad,) = torch.autograd.grad(logit, tokens["t"])
     t, g = tokens["t"][0, 1:].detach(), grad[0, 1:]
-    cam = torch.relu((t * g.mean(0)).sum(-1)).reshape(2, 3).numpy()
+    cam = torch.relu((t * g).sum(-1)).reshape(2, 3).numpy()
     np.testing.assert_allclose(h.patch_cam, cam, rtol=1e-4, atol=1e-6)
+    assert h.patch_cam.max() > 0 and h.heatmap.max() == pytest.approx(1.0)  # not an empty map (CLS pooling bug)
     model.zero_grad(set_to_none=True)
 
 

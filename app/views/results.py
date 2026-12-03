@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -21,6 +22,31 @@ def _stamp(root: str) -> float:
 @st.cache_data(show_spinner="Reading experiment results…")
 def _load(root: str, stamp: float):
     return load_results(root)
+
+
+def per_finding_chart(pivot: pd.DataFrame, metric: str, sort_by: str | None = None) -> alt.LayerChart:
+    """One row per finding, one dot per experiment, a grey bar from the lowest to the highest dot.
+    ``pivot``: findings x experiments. Rows are ordered by ``sort_by`` (an experiment) or by the mean of all."""
+    key = pivot[sort_by] if sort_by in pivot else pivot.mean(axis=1)
+    order = key.sort_values(ascending=False).index.tolist()
+    means = pivot.mean()
+    long = (pivot.assign(finding=pivot.index).melt(id_vars="finding", var_name="experiment", value_name=metric)
+            .dropna(subset=[metric]))
+    long["label"] = long["experiment"].map(lambda e: f"{e}  (mean {means[e]:.3f})")
+    y = alt.Y("finding:N", sort=order, title=None, axis=alt.Axis(labelLimit=260))
+    x = alt.X(f"{metric}:Q", scale=alt.Scale(zero=False), title=metric)
+    span = long.groupby("finding")[metric].agg(lo="min", hi="max").reset_index()
+    layers = [
+        alt.Chart(span).mark_rule(color="#c9ccd1", size=5).encode(y=y, x=alt.X("lo:Q", scale=alt.Scale(zero=False)),
+                                                                  x2="hi:Q"),
+        alt.Chart(long).mark_circle(size=130, opacity=0.95).encode(
+            y=y, x=x, color=alt.Color("label:N", title=None, legend=alt.Legend(orient="bottom", columns=1)),
+            tooltip=["finding", "experiment", alt.Tooltip(f"{metric}:Q", format=".3f")]),
+    ]
+    if metric == "auroc":  # the clinical gate asks for the lower end of the AUROC interval to reach 0.80
+        layers.insert(0, alt.Chart(pd.DataFrame({"x": [0.8]})).mark_rule(strokeDash=[4, 3], color="gray")
+                      .encode(x="x:Q"))
+    return alt.layer(*layers).properties(height=26 * len(order) + 30)
 
 
 def results_page() -> None:
@@ -84,8 +110,24 @@ def results_page() -> None:
             metric = st.selectbox("Metric", [m for m in ("auroc", "auprc", "f1", "sensitivity", "specificity")
                                              if m in frame])
             pivot = frame.groupby(["finding", "config"])[metric].mean().unstack("config")
-            st.dataframe(pivot.style.format("{:.3f}").background_gradient(axis=None, cmap="Blues"),
-                         width="stretch")
+            configs = list(pivot.columns)
+            by_mean = pivot.mean().sort_values(ascending=False).index.tolist()
+            chosen = st.multiselect("Experiments to compare", configs, default=by_mean[:3],
+                                    help="Each experiment is one dot per finding (seeds averaged). The default is the "
+                                         "three with the best mean.")
+            if not chosen:
+                st.info("Pick at least one experiment.")
+            else:
+                sort_by = st.selectbox("Order findings by", ["Mean of the selected"] + chosen)
+                st.altair_chart(per_finding_chart(pivot[chosen], metric, None if sort_by.startswith("Mean") else sort_by),
+                                width="stretch")
+                st.caption("Grey bar = from the lowest to the highest selected experiment, so a long bar is a finding "
+                           "where they disagree. Dashed line = 0.80 (the clinical gate asks the AUROC to reach it)."
+                           if metric == "auroc" else
+                           "Grey bar = from the lowest to the highest selected experiment.")
+                with st.expander("Table (all experiments)"):
+                    st.dataframe(pivot.style.format("{:.3f}").background_gradient(axis=None, cmap="Blues"),
+                                 width="stretch")
 
     with runs:
         st.dataframe(r.runs, hide_index=True, width="stretch")
