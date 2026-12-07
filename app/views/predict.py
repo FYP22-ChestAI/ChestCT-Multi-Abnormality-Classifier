@@ -16,7 +16,9 @@ CAM_GPU_MIB = 2560  # Grad-CAM peaks at ~1.4 GB plus the CUDA context; below thi
 
 ui.page_header("Predict a scan", "Choose a model and a CT scan from the validation or test set. The model runs live "
                                  "on the scan's stored slice embeddings.")
-models = [m for m in ui.models() if m.can_predict]
+# a model needs its seed ensemble's calibration and thresholds (<config>/ensemble) for the clinical states; the
+# Phase-4 analysis runs have none and are shown on the Phase 4 page instead
+models = [m for m in ui.models() if m.can_predict and (m.ensemble_dir.is_dir() or len(m.seeds) == 1)]
 if not models:
     st.info("No model can predict on this machine: it needs the model's checkpoints and slice embeddings "
             "(data/embeddings/).")

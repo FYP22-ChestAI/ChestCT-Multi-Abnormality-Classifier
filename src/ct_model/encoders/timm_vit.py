@@ -14,6 +14,8 @@ Pooling (per slice, from ``forward_features``, i.e. after the final norm):
   * ``cls``        the class token -- identical to ``model(x)`` for ``global_pool="token"`` (the DALE card)
   * ``mean_patch`` mean of the patch tokens (prefix tokens -- class, registers -- excluded)
   * ``cls_mean``   both, concatenated (2x the dimension)
+  * ``cls_mean_max`` class token, mean AND max of the patch tokens (3x the dimension; phase 4: keeps the strongest
+                   local patch response, which a global summary can wash out for small focal findings)
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from .transforms import build_input_transform
 
 class TimmViTEncoder(SliceEncoder):
     def __init__(self, cfg: EncoderConfig, model, provenance: dict | None = None):
-        dim = model.num_features * (2 if cfg.pooling == "cls_mean" else 1)
+        dim = model.num_features * {"cls_mean": 2, "cls_mean_max": 3}.get(cfg.pooling, 1)
         super().__init__(cfg, build_input_transform(cfg.input), dim)
         self.model = model
         self._provenance = dict(provenance or {})
@@ -63,7 +65,10 @@ class TimmViTEncoder(SliceEncoder):
         cls = tokens[:, 0]
         if self.cfg.pooling == "cls":
             return cls
-        patches = tokens[:, self.model.num_prefix_tokens:].mean(dim=1)
+        tok = tokens[:, self.model.num_prefix_tokens:]
+        patches = tok.mean(dim=1)
+        if self.cfg.pooling == "cls_mean_max":
+            return torch.cat([cls, patches, tok.amax(dim=1)], dim=1)
         return patches if self.cfg.pooling == "mean_patch" else torch.cat([cls, patches], dim=1)
 
     def provenance(self) -> dict:

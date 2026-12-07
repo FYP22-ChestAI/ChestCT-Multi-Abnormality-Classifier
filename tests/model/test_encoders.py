@@ -71,6 +71,17 @@ def test_other_poolings(pooling, dim):
         assert enc(torch.zeros(2, 32, 32, dtype=torch.int16)).shape == (2, dim)
 
 
+def test_cls_mean_max_is_cls_mean_and_max_of_the_patch_tokens():
+    enc = build_encoder(_tiny("cls_mean_max"))
+    hu = torch.randint(-1000, 800, (3, 32, 32), dtype=torch.int16)
+    with torch.inference_mode():
+        out = enc(hu)
+        tok = enc.model.forward_features(enc.input_transform(hu))
+    patches = tok[:, enc.model.num_prefix_tokens:]
+    assert out.shape == (3, 576)
+    torch.testing.assert_close(out, torch.cat([tok[:, 0], patches.mean(1), patches.amax(1)], dim=1))
+
+
 def test_input_must_fit_patch_size_channels_and_embed_dim():
     with pytest.raises(ValueError, match="multiple of"):
         build_encoder(_tiny(size=30))

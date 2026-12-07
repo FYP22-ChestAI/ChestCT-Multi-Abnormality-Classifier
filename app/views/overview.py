@@ -12,7 +12,8 @@ st.markdown("##### Resource-efficient multi-abnormality classification of chest 
 st.caption("A CT foundation model (DALE-CT-2S, fine-tuned with LoRA in Phase 2) encodes axial slices; an "
            "attention-based multiple-instance classifier reads the stack and scores 18 findings at once. Phase 3 "
            "(LASS) chooses which slices to encode, so the expensive encoder runs on about a tenth of them. The "
-           "clinical report turns each score into **present**, **uncertain** (a person should look) or **absent**.")
+           "clinical report turns each score into **present**, **uncertain** (a person should look) or **absent**. "
+           "Phase 4 analysed the errors finding by finding and kept an ensemble of aggregators.")
 
 r = ui.results()
 models = ui.models()
@@ -20,6 +21,9 @@ if r is None or not models:
     st.stop()
 by_hash = {m.hash8: m for m in models}
 p3 = ui.phase3()
+p4 = ui.phase4()
+P4_KEPT = "P2 + p4_qmil_tf_q4 + p4_cmm_abmil + p4_cmm_qmil_tf_q4  vs  P2 10 seeds"
+p4k = next((r for r in p4["control_test"] if r["tag"] == P4_KEPT), None) if p4 else None
 data = ui.dataset()
 
 best = models[0]
@@ -67,9 +71,21 @@ with left:
             st.caption(f"{pick['method']}, budget {int(pick['k'])}. {pick['exit_rate']:.0%} of scans stop after the "
                        "first half of the budget.")
 
+    if p4k is not None:
+        with st.container(border=True):
+            st.markdown("**Phase 4: error analysis (kept: aggregator ensemble)**")
+            a, b, c = st.columns(3)
+            a.metric("Macro AUROC", f"{p4k['auroc']:.4f}", help="Test, Phase 2 + three Phase-4 aggregator heads.")
+            b.metric("vs 10-seed Phase 2", f"{p4k['d']:+.4f}",
+                     help=f"Test, 95% CI {p4k['lo']:+.4f} to {p4k['hi']:+.4f} (seed-matched control).")
+            c.metric("7 weak findings", f"{p4k['weak7']:+.3f}", help="Mean test change; limited by the slice encoder.")
+            st.caption("Labels, aggregator, CT measurements, HU window and resolution were each tested as the cause of "
+                       "the weak findings; none moves them.")
+
     for page, label, icon in [("views/dataset.py", "Dataset", ":material/database:"),
                               ("views/compare.py", "Compare models", ":material/leaderboard:"),
                               ("views/selection.py", "Slice selection (Phase 3)", ":material/filter_list:"),
+                              ("views/phase4.py", "Error analysis (Phase 4)", ":material/troubleshoot:"),
                               ("views/criteria.py", "Evaluation criteria", ":material/rule:"),
                               ("views/predict.py", "Predict a scan", ":material/radiology:")]:
         st.page_link(page, label=f"**{label} →**", icon=icon)
@@ -81,11 +97,15 @@ with right:
         pick = p3.row(p3.pick)
         steps.append({"step": "Phase 3|LASS (ours)", "phase": "Phase 3", "auroc": float(pick["auroc"]),
                       "compute": f"{pick['flops']:.1f} % compute"})
+    if p4k is not None:
+        steps.append({"step": "Phase 4|aggregator ensemble", "phase": "Phase 4", "auroc": float(p4k["auroc"]),
+                      "compute": "100 % compute, 4 heads"})
     if steps:
         st.markdown("**Where the project stands**")
         st.altair_chart(charts.phase_progress(pd.DataFrame(steps)), width="stretch")
         st.caption("Test macro AUROC of each phase's main model (5-seed ensemble, 3,037 test scans). Phase 3 keeps "
-                   "most of the Phase-2 accuracy at about a tenth of the encoder compute.")
+                   "most of the Phase-2 accuracy at about a tenth of the encoder compute; Phase 4's aggregator "
+                   "ensemble adds a small, replicated gain over Phase 2.")
     tested = [mm for mm in models if mm.score is not None]
     if tested:
         frame = pd.DataFrame([{"model": mm.label, "mean": mm.score, "std": float("nan"), "seeds": len(mm.seeds)}

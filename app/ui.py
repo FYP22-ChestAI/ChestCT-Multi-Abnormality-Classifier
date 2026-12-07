@@ -18,9 +18,21 @@ def _stamp(root: Path) -> float:
     return max((p.stat().st_mtime for p in files), default=0.0)
 
 
+# Experiments that are controls, not models: p4_p2_more_seeds is the Phase-2 recipe with seeds 5-9 (Phase 4's
+# seed-matched control). It shares Phase 2's config hash, so it must not be merged into the Phase-2 model.
+CONTROL_RUNS = {"p4_p2_more_seeds"}
+
+
 @st.cache_data(show_spinner="Reading results…")
 def _results(root: str, stamp: float) -> Results:
-    return load_results(root)
+    import dataclasses
+
+    res = load_results(root)
+    for f in dataclasses.fields(res):
+        frame = getattr(res, f.name)
+        if isinstance(frame, pd.DataFrame) and "name" in frame.columns:
+            setattr(res, f.name, frame[~frame["name"].isin(CONTROL_RUNS)].reset_index(drop=True))
+    return res
 
 
 def results() -> Results | None:
@@ -104,6 +116,19 @@ def phase3():
 
     path = find_report()
     return _phase3(str(path), path.stat().st_mtime) if path else None
+
+
+@st.cache_data(show_spinner="Reading the Phase-4 results…")
+def _phase4(path: str, stamp: float) -> dict:
+    import json
+
+    return json.loads(Path(path).read_text())
+
+
+def phase4() -> dict | None:
+    """The Phase-4 error-analysis numbers (outputs/reports/phase4/data.json, the report's own data), or None."""
+    path = Path("outputs/reports/phase4/data.json")
+    return _phase4(str(path), path.stat().st_mtime) if path.is_file() else None
 
 
 @st.cache_data(show_spinner="Reading the dataset…")
