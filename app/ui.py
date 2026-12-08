@@ -131,6 +131,12 @@ def phase4() -> dict | None:
     return _phase4(str(path), path.stat().st_mtime) if path.is_file() else None
 
 
+def phase5() -> dict | None:
+    """The Phase-5 numbers (outputs/phase5/app_data.json, from scripts/phase5/make_app_data.py), or None."""
+    path = Path("outputs/phase5/app_data.json")
+    return _phase4(str(path), path.stat().st_mtime) if path.is_file() else None
+
+
 @st.cache_data(show_spinner="Reading the dataset…")
 def _dataset(seed_dir: str) -> tuple[pd.DataFrame, list[str], str]:
     from app.dataset import table

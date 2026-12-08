@@ -203,6 +203,27 @@ def test_scout_shapes_loss_and_flops(context):
     assert 0 < scout_flops(net, 20, 64, "cpu") < 119.3e9      # far below one encoder slice
 
 
+def test_scout_local_kl_targets_the_peak_inside_each_stratum():
+    from ct_model.selection.scout import local_kl, scout_loss
+
+    n, c = 32, 2
+    t = torch.full((c, n), 1e-3)
+    t[:, 5] = t[:, 21] = 1.0                                   # one peak in each half
+    t = t / t.sum(1, keepdim=True)
+    right = torch.full((n, c), -5.0)
+    right[5] = right[21] = 5.0
+    wrong = torch.full((n, c), -5.0)
+    wrong[9] = wrong[25] = 5.0                                  # same halves, wrong slice
+    assert float(local_kl(right, t, (2,))) < 0.05 < float(local_kl(wrong, t, (2,)))
+    out = {"rel": wrong.clone().requires_grad_(True), "proj": torch.zeros(n, 4)}
+    base, parts0 = scout_loss(out, t, None, 0.0)
+    with_local, parts = scout_loss(out, t, None, 0.0, local_weight=1.0, strata=(2, 4))
+    assert set(parts0) == {"kl"} and set(parts) == {"kl", "local"}
+    assert float(with_local) > float(base)
+    with_local.backward()
+    assert out["rel"].grad is not None
+
+
 def test_relaxed_topk_is_a_soft_k_hot():
     from ct_model.selection.endtoend import relaxed_topk
 

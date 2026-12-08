@@ -160,20 +160,31 @@ with tabs[2]:
             ("4b", "ABMIL on CLS+mean+max slice vector", "p4_cmm_abmil", TEAL),
             ("4b", "Query MIL on CLS+mean+max", "p4_cmm_qmil_tf_q4", TEAL),
             ("6A", "ABMIL on a soft-tissue window", "p4_win_abmil", AMBER)]
+    AP = {(r["split"], r["tag"]): r for r in D.get("auprc_macro", [])}
+    metric = st.segmented_control("Metric", ["AUROC", "AUPRC"], default="AUROC", key="p4_metric") or "AUROC"
     single = []
     for step, lab, e, col in rows:
         v, t = FV.get(e), FT.get(e)
-        if v:
+        if v and metric == "AUROC":
             single.append({"step": step, "fix": lab, "val AUROC": v["macro_auroc"],
                            "Δ val (95% CI)": ci(v["d_auroc"], v["auroc_lo"], v["auroc_hi"]),
                            "Δ weak 7 (val)": v["d_auroc_weak7"],
                            "test AUROC": t["macro_auroc"] if t else None,
                            "Δ test (95% CI)": ci(t["d_auroc"], t["auroc_lo"], t["auroc_hi"]) if t else "not scored"})
-    st.markdown("**Single fixes** (vs Phase 2, 5 seeds each)")
+        elif v:
+            av, at = AP.get(("val", e)), AP.get(("test", e))
+            single.append({"step": step, "fix": lab, "val AUPRC": av["auprc"],
+                           "Δ val (95% CI)": ci(av["d"], av["lo"], av["hi"]),
+                           "Δ weak 7 (val)": av["d_weak7"],
+                           "test AUPRC": at["auprc"] if at else None,
+                           "Δ test (95% CI)": ci(at["d"], at["lo"], at["hi"]) if at else "not scored"})
+    st.markdown(f"**Single fixes** (vs Phase 2, 5 seeds each; macro {metric})")
     st.dataframe(pd.DataFrame(single).style.map(colour_ci, subset=["Δ val (95% CI)", "Δ test (95% CI)"]),
                  hide_index=True, width="stretch",
                  column_config={"val AUROC": st.column_config.NumberColumn(format="%.4f"),
                                 "test AUROC": st.column_config.NumberColumn(format="%.4f"),
+                                "val AUPRC": st.column_config.NumberColumn(format="%.4f"),
+                                "test AUPRC": st.column_config.NumberColumn(format="%.4f"),
                                 "Δ weak 7 (val)": st.column_config.NumberColumn(format="%+.4f")})
     st.caption("4a: a new aggregator (learnable queries per finding, context along z). 4b: each slice described by "
                "CLS + mean + max of its patch tokens. No single fix beats Phase 2; their validation gains on "
@@ -188,9 +199,22 @@ with tabs[2]:
         "ensemble": lab, "Δ val (95% CI)": ci(CV[t]["d"], CV[t]["lo"], CV[t]["hi"]), "test AUROC": CT[t]["auroc"],
         "Δ test (95% CI)": ci(CT[t]["d"], CT[t]["lo"], CT[t]["hi"]),
         "Δ test AUPRC (95% CI)": ci(CT[t]["dap"], CT[t]["aplo"], CT[t]["aphi"]),
+        "test AUPRC": AP[("test", t)]["auprc"] if ("test", t) in AP else None,
+        "Δ test weak-7 AUPRC (95% CI)": ci(AP[("test", t)]["d_weak7"], AP[("test", t)]["wlo"], AP[("test", t)]["whi"])
+        if ("test", t) in AP else "–",
         "findings better / worse": f"{int(CT[t]['up'])} / {int(CT[t]['down'])}"} for lab, t in ens])
-        .style.map(colour_ci, subset=["Δ val (95% CI)", "Δ test (95% CI)", "Δ test AUPRC (95% CI)"]),
-        hide_index=True, width="stretch", column_config={"test AUROC": st.column_config.NumberColumn(format="%.4f")})
+        .style.map(colour_ci, subset=["Δ val (95% CI)", "Δ test (95% CI)", "Δ test AUPRC (95% CI)", "Δ test weak-7 AUPRC (95% CI)"]),
+        hide_index=True, width="stretch", column_config={"test AUROC": st.column_config.NumberColumn(format="%.4f"),
+                                                         "test AUPRC": st.column_config.NumberColumn(format="%.4f")})
+    pf_ap = pd.DataFrame([r for r in D.get("auprc_pf", []) if r["split"] == "test" and r["tag"] == E4])
+    if len(pf_ap):
+        with st.expander("Kept ensemble per finding, test AUPRC vs the 10-seed Phase 2"):
+            st.dataframe(pf_ap.assign(finding=lambda f: f["finding"].map(nice),
+                                      change=lambda f: [ci(d, l, h) for d, l, h in zip(f["d"], f["lo"], f["hi"])])
+                         .sort_values("d")[["finding", "base", "auprc", "change"]].style.map(colour_ci, subset=["change"]),
+                         hide_index=True, width="stretch",
+                         column_config={"base": st.column_config.NumberColumn("10-seed Phase 2", format="%.3f"),
+                                        "auprc": st.column_config.NumberColumn("kept ensemble", format="%.3f")})
     st.caption("Different heads on the same encoder make different mistakes, so their average is better. Ten Phase-2 "
                "seeds alone add almost nothing, so the gain is aggregator diversity. Cost: four heads per scan instead "
                "of one; the encoder pass is shared.")

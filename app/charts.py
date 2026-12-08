@@ -140,8 +140,8 @@ def phase_progress(frame: pd.DataFrame) -> alt.LayerChart:
                                                          labelExpr="split(datum.label, '|')")))
     bars = base.mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3, size=56).encode(
         y=y, y2="floor:Q",
-        color=alt.Color("phase:N", legend=None, scale=alt.Scale(domain=["Phase 1", "Phase 2", "Phase 3", "Phase 4"],
-                                                                range=["#94a3b8", "#0f172a", "#6250d6", "#2a78d6"])),
+        color=alt.Color("phase:N", legend=None, scale=alt.Scale(domain=["Phase 1", "Phase 2", "Phase 3", "Phase 4", "Phase 5"],
+                                                                range=["#94a3b8", "#0f172a", "#6250d6", "#2a78d6", "#1baf7a"])),
         tooltip=["phase", alt.Tooltip("auroc:Q", format=".4f"), "compute"])
     text = base.mark_text(dy=-8, fontSize=12, fontWeight="bold", color="#334155").encode(
         y=y, text=alt.Text("auroc:Q", format=".4f"))
