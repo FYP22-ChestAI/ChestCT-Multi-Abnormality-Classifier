@@ -19,6 +19,8 @@ ui.page_header("Predict a scan", "Choose a model and a CT scan from the validati
 # a model needs its seed ensemble's calibration and thresholds (<config>/ensemble) for the clinical states; the
 # Phase-4 analysis runs have none and are shown on the Phase 4 page instead
 models = [m for m in ui.models() if m.can_predict and (m.ensemble_dir.is_dir() or len(m.seeds) == 1)]
+p5 = ui.phase5_model()  # the current best model (Phase 5) first
+models = ([p5] if p5 is not None else []) + models
 if not models:
     st.info("No model can predict on this machine: it needs the model's checkpoints and slice embeddings "
             "(data/embeddings/).")
@@ -28,10 +30,15 @@ by_label = {m.label: m for m in models}
 # ------------------------------------------------------------------ choose the model and the scan
 with st.container(border=True):
     c1, c2, c3 = st.columns([3, 1.3, 1.2])
-    model = by_label[c1.selectbox("Model", list(by_label), help="Sorted by test macro AUROC, best first. Models "
-                                  "whose slice embeddings are not on this machine are not listed.")]
-    seeds = c2.selectbox("Seeds", [ENSEMBLE] + [f"Seed {d.name.removeprefix('seed')}" for d in model.seeds],
-                         help="The ensemble averages the seeds' probabilities, as the clinical report does.")
+    model = by_label[c1.selectbox("Model", list(by_label), help="★ = the Phase-5 LASS model (the current best: reads "
+                                  "about 22 of ~230 slices). The others are sorted by test macro AUROC, best first. "
+                                  "Models whose slice embeddings are not on this machine are not listed.")]
+    fixed = getattr(model, "fixed_ensemble", False)
+    seeds = c2.selectbox("Seeds", [ENSEMBLE] if fixed else
+                         [ENSEMBLE] + [f"Seed {d.name.removeprefix('seed')}" for d in model.seeds],
+                         help="The ensemble averages the seeds' probabilities, as the clinical report does."
+                              + (" The Phase-5 model is calibrated as one 20-run ensemble, so it is used whole."
+                                 if fixed else ""))
     # no default when another page (Dataset -> "Predict this scan") already chose the value
     split = SPLITS[c3.segmented_control("Data split", list(SPLITS), key="split",
                                         default=None if "split" in st.session_state else "Test") or "Test"]
@@ -76,8 +83,9 @@ confident = labelled[labelled["model"].isin(["present", "absent"])]
 correct = int(confident["outcome"].isin(["found", "ruled out"]).sum())
 
 st.markdown(f"### {volume_id}")
-st.caption(f"Patient `{result.patient_id}` · {result.kernel} kernel · {result.n_slices} slices · {split} split · "
-           f"{model.label} · {seeds.lower()}")
+st.caption(f"Patient `{result.patient_id}` · {result.kernel} kernel · {result.n_slices} slices"
+           + (f" (LASS read {len(result.read)} of them)" if result.read is not None else "")
+           + f" · {split} split · {model.label} · {seeds.lower()}")
 m = st.columns(5)
 m[0].metric("Present", n["present"], border=True)
 m[1].metric("Uncertain", n["uncertain"], border=True, help="Between the two cut-offs: a person should look.")
@@ -124,7 +132,8 @@ with st.expander("All findings as a table"):
 st.divider()
 st.markdown("### Where the model looked")
 st.caption("Each slice's exact share of the finding's score. This shows what the model used, not a validated "
-           "location of the finding.")
+           "location of the finding."
+           + (" Only the slices LASS selected are read; the others contribute 0." if result.read is not None else ""))
 order = table.assign(rank=table["model"].map({"present": 0, "uncertain": 1}).fillna(2)) \
     .sort_values(["rank", "probability"], ascending=[True, False])["finding"].tolist()
 e1, e2 = st.columns([2, 1], vertical_alignment="bottom")

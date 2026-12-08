@@ -1,6 +1,7 @@
 """Shared Streamlit pieces: cached loading of the results and models, and small display helpers."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
@@ -135,6 +136,37 @@ def phase5() -> dict | None:
     """The Phase-5 numbers (outputs/phase5/app_data.json, from scripts/phase5/make_app_data.py), or None."""
     path = Path("outputs/phase5/app_data.json")
     return _phase4(str(path), path.stat().st_mtime) if path.is_file() else None
+
+
+@dataclass(frozen=True)
+class Phase5Model:
+    """The Phase-5 LASS model (outputs/phase5/model/model.json, from scripts/phase5/step6_model.py): 4 heads x 5 seeds
+    on the LASS slice selection, one calibration and set of thresholds for the whole ensemble."""
+    label: str
+    seeds: tuple[Path, ...]
+    ensemble_dir: Path
+    headline: dict
+    config_hash: str = "phase5-lass"
+    fixed_ensemble: bool = True   # only the whole 20-run ensemble has a clinical report
+
+    @property
+    def hash8(self) -> str:
+        return self.config_hash
+
+
+def phase5_model() -> Phase5Model | None:
+    """The Phase-5 LASS model when its model.json, checkpoints and embeddings are all on this machine."""
+    import json
+
+    path = Path("outputs/phase5/model/model.json")
+    if not path.is_file():
+        return None
+    m = json.loads(path.read_text())
+    seeds = tuple(Path(d) for runs in m["members"].values() for d in runs)
+    if not all((d / "checkpoints" / "best.pt").is_file() for d in seeds) or not Path(m["clinical_dir"]).is_dir():
+        return None
+    return Phase5Model(label=f"★ {m['name']} (4 heads x 5 seeds, LASS slices)", seeds=seeds,
+                       ensemble_dir=Path(m["ensemble_dir"]), headline=m["headline"])
 
 
 @st.cache_data(show_spinner="Reading the dataset…")

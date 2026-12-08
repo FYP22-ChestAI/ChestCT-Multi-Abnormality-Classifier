@@ -9,6 +9,10 @@ scan's stored slice embeddings, turned into the clinical report's present / unce
 The ensemble averages the seeds' probabilities, exactly as the clinical report does
 (ct_model.clinical.report), and applies the ensemble's own calibration and thresholds. Slice contributions
 are averaged too (each is exact for its seed, in logit units; ct_model.explain.evidence).
+
+Members may come from different configurations (the Phase-5 LASS model: 4 heads x 5 seeds, two embedding stores),
+and each member reads exactly the slices its evaluation read (``eval_slice_sampler``: all slices, or a LASS
+selection). Slices a member does not read contribute 0 to it.
 """
 from __future__ import annotations
 
@@ -19,7 +23,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ct_model.data.slices import SliceSampler
 from ct_model.explain.clinical import clinical_output
+from ct_model.explain.evidence import slice_evidence
 from ct_model.explain.heatmap import slice_heatmap
 from ct_model.explain.volume import VolumeExplainer, open_explainer
 
@@ -44,6 +50,7 @@ class ScanResult:
     truth: np.ndarray           # (C,) 1 / 0 from the radiology report labels, NaN if unknown
     contributions: np.ndarray   # (C, n_slices) each slice's share of the finding's logit
     three_state: bool           # False: no clinical report for this model, the max-F1 threshold is used
+    read: np.ndarray | None = None  # the slices the model read (None: every slice)
 
     def table(self) -> pd.DataFrame:
         """One row per finding: what the model says, its probability and cut-offs, and what the report says."""
@@ -56,7 +63,10 @@ class ScanResult:
         })
 
     def top_slices(self, finding: str, k: int = 5) -> np.ndarray:
-        return np.argsort(-self.contributions[self.findings.index(finding)], kind="stable")[:k]
+        """The ``k`` slices with the largest contribution, among the slices the model read."""
+        c = self.contributions[self.findings.index(finding)]
+        pool = np.arange(len(c)) if self.read is None else self.read
+        return pool[np.argsort(-c[pool], kind="stable")][:k]
 
 
 def readable(finding: str) -> str:
@@ -84,6 +94,8 @@ class Predictor:
         # the clinical report of a single seed lives in its run folder, of several in <config>/ensemble
         self.clinical_dir = self.seed_dirs[0] if len(seed_dirs) == 1 else ensemble_dir
         first = self.members[0]
+        # the slices each member reads: exactly what its evaluation read (all, or a LASS selection)
+        self.samplers = [SliceSampler(**m.trained.cfg.data.eval_slice_sampler) for m in self.members]
         self.findings: list[str] = list(first.trained.label_names)
         for m in self.members[1:]:
             if list(m.trained.label_names) != self.findings:
@@ -103,12 +115,32 @@ class Predictor:
                          **dict(zip(self.findings, ex.labels(vid)))})
         return pd.DataFrame(rows)
 
+    @property
+    def selects_slices(self) -> bool:
+        return any(s.mode != "all" for s in self.samplers)
+
+    def read_slices(self, i: int, volume_id: str, n_slices: int) -> np.ndarray:
+        """The slice indices member ``i`` reads for this volume."""
+        return np.asarray(self.samplers[i](n_slices, volume_id=volume_id), dtype=np.int64)
+
+    def _evidence(self, i: int, volume_id: str, n_slices: int):
+        """Member ``i``'s evidence on the slices it reads; contributions spread back to (C, n_slices)."""
+        m = self.members[i]
+        idx = self.read_slices(i, volume_id, n_slices)
+        ev = slice_evidence(m.trained.model, m.bag(volume_id)[idx], m.trained.thresholds, m.device)
+        full = np.zeros((len(self.findings), n_slices), dtype=np.float64)
+        full[:, idx] = ev.contributions
+        return ev, full, idx
+
     def predict(self, volume_id: str) -> ScanResult:
         ex = self.members[0]
         rec = ex.record(volume_id)
-        evidence = [m.evidence(volume_id) for m in self.members]
+        n = int(rec.n_slices)
+        parts = [self._evidence(i, volume_id, n) for i in range(len(self.members))]
+        evidence = [p[0] for p in parts]
         probs = np.mean([e.probs for e in evidence], axis=0)
-        contributions = np.mean([e.contributions for e in evidence], axis=0)
+        contributions = np.mean([p[1] for p in parts], axis=0)
+        read = np.unique(np.concatenate([p[2] for p in parts])) if self.selects_slices else None
         clin = clinical_output(self.clinical_dir, self.findings, probs) if self.clinical_dir else None
         if clin is not None:
             prob, hi, lo, states, three = clin.calibrated, clin.report, clin.ruleout, list(clin.states), True
@@ -119,7 +151,7 @@ class Predictor:
         return ScanResult(volume_id=volume_id, patient_id=rec.patient_id, split=rec.split, kernel=rec.kernel_class,
                           n_slices=int(contributions.shape[1]), findings=self.findings, probability=prob,
                           report_at=hi, ruleout_at=lo, states=states, truth=ex.labels(volume_id),
-                          contributions=contributions, three_state=three)
+                          contributions=contributions, three_state=three, read=read)
 
     def hu(self, volume_id: str) -> np.ndarray:
         """(n_slices, H, W) HU, memory-mapped."""
@@ -137,15 +169,25 @@ class Predictor:
 
         dev = torch.device(device)
         first = self.members[0]
+        # members on the first member's embedding store share its encoder; a mixed-store ensemble (Phase 5) maps
+        # only with those, so one encoder is loaded, not one per store
+        same = [i for i, m in enumerate(self.members) if m.data.store.dir == first.data.store.dir]
+        n = int(first.record(volume_id).n_slices)
         with _CAM_LOCK:  # one Grad-CAM at a time: it back-propagates through the shared models
-            encoder, models = first.encoder(), [m.trained.model for m in self.members]
+            encoder, models = first.encoder(), [self.members[i].trained.model for i in same]
             if dev != torch.device(first.device):
                 encoder, models = copy.deepcopy(encoder).to(dev), [copy.deepcopy(m).to(dev) for m in models]
             try:
-                bag, hu = first.bag(volume_id), first.hu(volume_id)  # the seeds share one embedding store
-                return {k: np.mean([slice_heatmap(model, encoder, bag, np.array(hu[k]), k, finding, dev,
-                                                  min_cosine).heatmap for model in models], axis=0)
-                        for k in (int(s) for s in slices)}
+                bag, hu = first.bag(volume_id), first.hu(volume_id)  # these members share one embedding store
+                reads = [self.read_slices(i, volume_id, n) for i in same]
+                out = {}
+                for k in (int(s) for s in slices):
+                    maps = [slice_heatmap(model, encoder, bag[idx], np.array(hu[k]), int(np.nonzero(idx == k)[0][0]),
+                                          finding, dev, min_cosine).heatmap
+                            for model, idx in zip(models, reads) if k in idx]
+                    if maps:
+                        out[k] = np.mean(maps, axis=0)
+                return out
             finally:
                 del encoder, models
                 if dev.type == "cuda":

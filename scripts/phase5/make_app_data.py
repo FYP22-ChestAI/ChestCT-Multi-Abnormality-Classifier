@@ -56,6 +56,24 @@ def main():
     D["final_pairs"] = json.loads(fm[fm.kind == "pair"].drop(columns=["kind", "n"]).fillna("").to_json(orient="records"))
     D["final_per_finding"] = json.loads(fp.to_json(orient="records"))
 
+    # ------------------------------------------------------------------ clinical use (step 6: scripts/phase5/step6_model.py)
+    model = P5 / "model"
+    if (model / "model.json").is_file():
+        mj = json.loads((model / "model.json").read_text())
+        cd = ROOT / mj["clinical_dir"]
+        D["clinical_compare"] = json.loads(pd.read_csv(model / "clinical_compare.csv").to_json(orient="records"))
+        pl = pd.read_csv(cd / "per_label.csv")
+        pl = pl[pl.group_by == "all"][["label", "n_pos", "auroc", "auroc_ci_low", "auprc", "report_sens", "report_spec",
+                                       "report_ppv", "ruleout_sens", "ruleout_npv", "uncertain_rate", "ece"]]
+        gate = pd.read_csv(cd / "gate.csv")[["label", "status", "pass_auroc", "pass_sens", "pass_ece", "pass_flip",
+                                             "pass_kernel_gap"]]
+        ctrl = sorted((ROOT / "outputs/experiments/p5x_p2").glob("*/ensemble/clinical/*__test/gate.csv"))
+        if ctrl:
+            gate = gate.merge(pd.read_csv(ctrl[-1])[["label", "status"]].rename(columns={"status": "status_control"}),
+                              on="label", how="left")
+        D["clinical_per_label"] = json.loads(pl.merge(gate, on="label").to_json(orient="records"))
+        D["model"] = {k: mj[k] for k in ("name", "description", "selection", "eval", "clinical_dir")}
+
     # ------------------------------------------------------------------ step by step (validation)
     D["step1"] = macro_rows("step1")
     D["step1b"] = macro_rows("step1b")

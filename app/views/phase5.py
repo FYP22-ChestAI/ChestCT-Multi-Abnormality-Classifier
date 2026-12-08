@@ -82,7 +82,7 @@ st.info("**In short.** Two things worked. **Step 1:** averaging four different a
         "on the weak findings; on AUPRC it is clearly better (+0.006 on test). A better scout, a per-finding exit rule and patch-grid features did not help.",
         icon=":material/lightbulb:")
 
-tabs = st.tabs(["What we did", "Final result (test)", "Per finding", "Step details"])
+tabs = st.tabs(["What we did", "Final result (test)", "Per finding", "Clinical use", "Step details"])
 
 # ------------------------------------------------------------------ the journey
 with tabs[0]:
@@ -223,8 +223,59 @@ with tabs[2]:
                                "lo": st.column_config.NumberColumn(format="%+.4f"),
                                "hi": st.column_config.NumberColumn(format="%+.4f")})
 
-# ------------------------------------------------------------------ step details
+# ------------------------------------------------------------------ clinical use
 with tabs[3]:
+    if "clinical_compare" not in D:
+        st.info("No clinical report for the Phase-5 model yet (scripts/phase5/step6_model.py).")
+    else:
+        cc = pd.DataFrame(D["clinical_compare"]).set_index("model")
+        st.markdown("**The model as it would be used: three answers per finding** (test; calibration and both cut-offs "
+                    "chosen on validation, then applied unchanged)")
+        st.caption("**Present** from the threshold with 95% specificity on validation; **absent** below the threshold with "
+                   "90% sensitivity; in between **uncertain**, for a person to look at. Same rules "
+                   "(configs/model/clinical.yaml) for every model. Try it on any scan in *Predict a scan*.")
+        k = st.columns(5)
+        h, c2 = cc.loc[P5], cc.loc[CTRL]
+        k[0].metric("False alarms per scan", f"{h.report_fp_per_scan:.2f}", f"{h.report_fp_per_scan - c2.report_fp_per_scan:+.2f} vs same-data Phase 2",
+                    delta_color="inverse", help="Findings called present that the report does not mention.")
+        k[1].metric("Normal scans flagged", f"{h.report_normal_flag_rate:.1%}",
+                    f"{(h.report_normal_flag_rate - c2.report_normal_flag_rate) * 100:+.1f} pts", delta_color="inverse",
+                    help="Scans with no finding in the report that get at least one 'present'.")
+        k[2].metric("Sensitivity of 'present'", f"{h.report_macro_sens:.3f}", f"{h.report_macro_sens - c2.report_macro_sens:+.3f}",
+                    help="Mean over findings, at the 95%-specificity cut-off.")
+        k[3].metric("Precision of 'present'", f"{h.report_macro_ppv:.3f}", f"{h.report_macro_ppv - c2.report_macro_ppv:+.3f}")
+        k[4].metric("Calibration error (ECE)", f"{h.macro_ece:.4f}", f"{h.macro_ece - c2.macro_ece:+.4f}", delta_color="inverse")
+        rows = {"labels_supported": "findings passing the clinical gate", "report_fp_per_scan": "false alarms per scan",
+                "report_fn_per_scan": "missed findings per scan", "report_normal_flag_rate": "normal scans flagged",
+                "report_macro_sens": "sensitivity of 'present'", "report_macro_spec": "specificity of 'present'",
+                "report_macro_ppv": "precision of 'present'", "uncertain_per_scan": "'uncertain' per scan",
+                "macro_ece": "calibration error (ECE)", "paired_scans_with_flip": "sharp/soft pairs with a changed call",
+                "macro_auroc": "macro AUROC", "macro_auprc": "macro AUPRC"}
+        t = cc[list(rows)].rename(columns=rows).T.rename(columns=SHORT)
+        st.dataframe(t, width="stretch", column_config={c: st.column_config.NumberColumn(format="%.4f") for c in t.columns})
+        st.markdown("**Per finding** (test) · gate: AUROC CI low ≥ 0.80, sensitivity of 'present' ≥ 0.60, ECE ≤ 0.05, "
+                    "sharp/soft flip rate ≤ 0.10, kernel sensitivity gap ≤ 0.10")
+        pl = pd.DataFrame(D["clinical_per_label"]).assign(finding=lambda f: f["label"].map(nice))
+        cols = ["finding", "status", "status_control", "auroc", "auprc", "report_sens", "report_spec", "report_ppv",
+                "ruleout_sens", "uncertain_rate", "ece"]
+        st.dataframe(pl.sort_values("auroc", ascending=False)[[c for c in cols if c in pl]].style.map(
+            lambda v: f"color: {GREEN}; font-weight: 600" if v == "supported" else "", subset=["status", "status_control"]),
+            hide_index=True, width="stretch",
+            column_config={"status": "gate (Phase 5)", "status_control": "gate (same-data Phase 2)",
+                           **{c: st.column_config.NumberColumn(format="%.3f") for c in
+                              ["auroc", "auprc", "report_sens", "report_spec", "report_ppv", "ruleout_sens",
+                               "uncertain_rate", "ece"]},
+                           "report_sens": st.column_config.NumberColumn("sens. 'present'", format="%.3f"),
+                           "report_spec": st.column_config.NumberColumn("spec. 'present'", format="%.3f"),
+                           "report_ppv": st.column_config.NumberColumn("PPV 'present'", format="%.3f"),
+                           "ruleout_sens": st.column_config.NumberColumn("sens. of not-'absent'", format="%.3f"),
+                           "uncertain_rate": st.column_config.NumberColumn("uncertain share", format="%.3f")})
+        st.caption("Most findings fail the strict gate on sensitivity at 95% specificity, as in every phase. The two "
+                   "calcifications pass for the same-data Phase 2 and narrowly miss for the LASS model (arterial "
+                   "calcification sensitivity 0.594 against 0.60); medical material passes only for the LASS model.")
+
+# ------------------------------------------------------------------ step details
+with tabs[4]:
     def macro_table(rows, base_lo="lass_lo", base_hi="lass_hi"):
         return pd.DataFrame([{
             "model": r["label"], "slices": r["mean_slices"], "val AUROC": r["val_auroc"],
