@@ -10,6 +10,11 @@ per label, which slices matter -- at a small fraction of one encoder slice's cos
 
 Training targets come from the full-slice teacher (ct_model.selection.teacher):
     loss = mean_c KL(teacher_att_c || softmax_n(rel_c))  +  cos_weight * mean_n (1 - cos(proj_n, norm(v2_n)))
+         + local_weight * mean_{K in strata} mean_s mean_c KL(teacher_att_c|s || softmax_{n in s}(rel_c))     (Phase 5)
+
+The local term (off by default) splits the volume into K equal z-strata and matches the teacher's attention renormalised
+INSIDE each stratum: it trains the scout to find the peak slice within a region, which the global KL -- dominated by the
+smooth anatomical shape of the attention -- does not (Phase 5 step 0b: the peak is found ~40% of the time).
 """
 from __future__ import annotations
 
@@ -90,12 +95,37 @@ class ScoutNet(nn.Module):
         return {"rel": self.rel(h), "emb": self.emb(h), "proj": self.proj(h), "attn": attn}
 
 
-def scout_loss(out: dict, teacher_att: torch.Tensor, target_emb: torch.Tensor | None, cos_weight: float) -> tuple[torch.Tensor, dict]:
+def local_kl(rel: torch.Tensor, teacher_att: torch.Tensor, strata: tuple[int, ...] = (16,), sharpen: float = 1.0) -> torch.Tensor:
+    """Mean over K in ``strata`` and over the K equal z-strata of KL(teacher | scout), both renormalised in the stratum.
+    ``rel`` (n, C) logits, ``teacher_att`` (C, n). ``sharpen`` > 1 raises the in-stratum teacher to that power before
+    renormalising, so the target concentrates on the stratum's peak slice. Strata shorter than 2 slices are skipped."""
+    n = rel.shape[0]
+    terms = []
+    for k in strata:
+        edges = np.linspace(0, n, min(k, n) + 1).astype(int)
+        for a, b in zip(edges[:-1], edges[1:]):
+            if b - a < 2:
+                continue
+            t = teacher_att[:, a:b]
+            if sharpen != 1.0:
+                t = (t / t.amax(1, keepdim=True).clamp_min(1e-12)) ** sharpen
+            t = (t / t.sum(1, keepdim=True).clamp_min(1e-12)).clamp_min(1e-8)
+            logq = F.log_softmax(rel[a:b].T, dim=1)
+            terms.append((t * (t.log() - logq)).sum(1).mean())
+    return torch.stack(terms).mean() if terms else rel.sum() * 0.0
+
+
+def scout_loss(out: dict, teacher_att: torch.Tensor, target_emb: torch.Tensor | None, cos_weight: float,
+               local_weight: float = 0.0, strata: tuple[int, ...] = (16,), sharpen: float = 1.0) -> tuple[torch.Tensor, dict]:
     """``teacher_att`` (C, n), rows sum to 1; ``target_emb`` (n, D) feature-normalised v2 embeddings or None."""
     logq = F.log_softmax(out["rel"].T, dim=1)                       # (C, n)
     t = teacher_att.clamp_min(1e-8)
     kl = (t * (t.log() - logq)).sum(1).mean()
     loss, parts = kl, {"kl": float(kl.detach())}
+    if local_weight:
+        loc = local_kl(out["rel"], teacher_att, strata, sharpen)
+        loss = loss + local_weight * loc
+        parts["local"] = float(loc.detach())
     if target_emb is not None and cos_weight:
         cos = 1 - F.cosine_similarity(out["proj"], target_emb, dim=1).mean()
         loss = loss + cos_weight * cos
@@ -106,8 +136,10 @@ def scout_loss(out: dict, teacher_att: torch.Tensor, target_emb: torch.Tensor | 
 def train_scout(cache_train, cache_val, teacher_train, teacher_val, train_ids: list[str], val_ids: list[str],
                 emb_lookup: Callable[[str], np.ndarray] | None, feature_norm, n_labels: int, out_dir: str | Path,
                 device, context: str = "conv", epochs: int = 15, lr: float = 1e-3, batch: int = 8,
-                cos_weight: float = 0.5, seed: int = 0, width: int = 16, log: Callable[[str], None] = say) -> Path:
-    """Train on every train volume (all slices), keep the epoch with the lowest val KL. Writes scout.pt + log."""
+                cos_weight: float = 0.5, seed: int = 0, width: int = 16, log: Callable[[str], None] = say,
+                local_weight: float = 0.0, strata: tuple[int, ...] = (16,), size: int = 64, sharpen: float = 1.0) -> Path:
+    """Train on every train volume (all slices), keep the epoch with the lowest val KL (+ local_weight * val local KL
+    when the local term is on). Writes scout.pt + log."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if (out_dir / "scout.pt").is_file():
@@ -130,13 +162,14 @@ def train_scout(cache_train, cache_val, teacher_train, teacher_val, train_ids: l
     for ep in range(epochs):
         model.train()
         perm = np.random.default_rng((seed, ep)).permutation(len(train_ids))
-        tot, cnt = {"kl": 0.0, "cos": 0.0}, 0
+        tot, cnt = {"kl": 0.0, "cos": 0.0, "local": 0.0}, 0
         for s in range(0, len(perm), batch):
             opt.zero_grad(set_to_none=True)
             for j in perm[s:s + batch]:
                 vid = train_ids[j]
                 out = model(torch.from_numpy(cache_train.volume(vid)).to(device))
-                loss, parts = scout_loss(out, torch.from_numpy(teacher_train.attention(vid)).to(device), target(vid), cos_weight)
+                loss, parts = scout_loss(out, torch.from_numpy(teacher_train.attention(vid)).to(device), target(vid), cos_weight,
+                                         local_weight, strata, sharpen)
                 (loss / batch).backward()
                 for k, v in parts.items():
                     tot[k] += v
@@ -144,29 +177,38 @@ def train_scout(cache_train, cache_val, teacher_train, teacher_val, train_ids: l
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
-        val_kl = evaluate_scout(model, cache_val, teacher_val, val_ids, device)
-        history.append({"epoch": ep + 1, "train_kl": tot["kl"] / cnt, "train_cos": tot["cos"] / cnt, "val_kl": val_kl})
-        improved = val_kl < best
+        val_kl, val_local = evaluate_scout(model, cache_val, teacher_val, val_ids, device, strata=strata, with_local=True,
+                                           sharpen=sharpen)
+        score = val_kl + local_weight * val_local
+        history.append({"epoch": ep + 1, "train_kl": tot["kl"] / cnt, "train_cos": tot["cos"] / cnt,
+                        "train_local": tot["local"] / cnt, "val_kl": val_kl, "val_local": val_local})
+        improved = score < best
         if improved:
-            best = val_kl
+            best = score
             torch.save({"model": model.state_dict(), "n_labels": n_labels, "context": context, "width": width,
-                        "epoch": ep + 1, "val_kl": val_kl}, out_dir / "scout.pt.tmp")
-        log(f"  scout {context} epoch {ep + 1:2d}  train KL {tot['kl'] / cnt:.4f}  cos {tot['cos'] / cnt:.4f}  "
-            f"val KL {val_kl:.4f}{'  *best' if improved else ''}")
+                        "epoch": ep + 1, "val_kl": val_kl, "val_local": val_local, "local_weight": local_weight,
+                        "strata": list(strata), "size": size, "sharpen": sharpen}, out_dir / "scout.pt.tmp")
+        log(f"  scout {context} epoch {ep + 1:2d}  train KL {tot['kl'] / cnt:.4f}  local {tot['local'] / cnt:.4f}  "
+            f"cos {tot['cos'] / cnt:.4f}  val KL {val_kl:.4f}  local {val_local:.4f}{'  *best' if improved else ''}")
     (out_dir / "scout.pt.tmp").replace(out_dir / "scout.pt")
     (out_dir / "history.json").write_text(json.dumps(history, indent=1))
     return out_dir / "scout.pt"
 
 
 @torch.no_grad()
-def evaluate_scout(model: ScoutNet, cache, teacher, ids: list[str], device) -> float:
+def evaluate_scout(model: ScoutNet, cache, teacher, ids: list[str], device, strata: tuple[int, ...] = (16,),
+                   with_local: bool = False, sharpen: float = 1.0):
+    """Mean val KL (global); with ``with_local`` also the mean within-stratum KL, as (kl, local)."""
     model.eval()
-    kls = []
+    kls, locs = [], []
     for vid in ids:
         out = model(torch.from_numpy(cache.volume(vid)).to(device))
-        t = torch.from_numpy(teacher.attention(vid)).to(device).clamp_min(1e-8)
+        raw = torch.from_numpy(teacher.attention(vid)).to(device)
+        t = raw.clamp_min(1e-8)
         kls.append(float((t * (t.log() - F.log_softmax(out["rel"].T, 1))).sum(1).mean()))
-    return float(np.mean(kls))
+        if with_local:
+            locs.append(float(local_kl(out["rel"], raw, strata, sharpen)))
+    return (float(np.mean(kls)), float(np.mean(locs))) if with_local else float(np.mean(kls))
 
 
 def load_scout(path: str | Path, device) -> ScoutNet:

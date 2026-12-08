@@ -74,8 +74,8 @@ def test_registries_are_strict():
         AGGREGATORS.build({"type": "abmil", "hiden_dim": 8}, in_dim=4, n_labels=2)
     with pytest.raises(ValueError, match="branches"):
         AGGREGATORS.build({"type": "abmil", "branches": "both"}, in_dim=4, n_labels=2)
-    with pytest.raises(NotImplementedError, match="phase 3"):
-        AGGREGATORS.build({"type": "query_mil"}, in_dim=4, n_labels=2)
+    with pytest.raises(ValueError, match="context"):
+        AGGREGATORS.build({"type": "query_mil", "context": "lstm"}, in_dim=4, n_labels=2)
     assert set(AGGREGATORS.names()) >= {"abmil", "mean_pool", "query_mil"} and "linear" in HEADS.names()
 
 
@@ -94,7 +94,9 @@ def test_feature_norm_matches_numpy():
     np.testing.assert_allclose(fn.std.numpy(), allx.std(0), rtol=1e-5)
 
 
-@pytest.mark.parametrize("spec", [{"type": "abmil"}, {"type": "abmil", "branches": "per_label"}, {"type": "mean_pool"}])
+@pytest.mark.parametrize("spec", [{"type": "abmil"}, {"type": "abmil", "branches": "per_label"}, {"type": "mean_pool"},
+                                  {"type": "query_mil", "context": "none"}, {"type": "query_mil", "context": "conv", "layers": 1},
+                                  {"type": "query_mil", "context": "transformer", "layers": 1, "heads": 2, "queries_per_label": 2}])
 def test_contributions_sum_exactly_to_the_logits(spec):
     agg = AGGREGATORS.build({**spec, "hidden_dim": 8}, in_dim=6, n_labels=3)
     model = VolumeClassifier(FeatureNorm(6).fit([np.random.randn(10, 6)]), agg,
@@ -106,3 +108,30 @@ def test_contributions_sum_exactly_to_the_logits(spec):
     torch.testing.assert_close(contrib.sum(-1) + bias, logits)
     with pytest.raises(RuntimeError, match="eval mode"):
         model.train().contributions(x, mask)
+
+
+@pytest.mark.parametrize("context", ["none", "conv", "transformer"])
+def test_query_mil_padding_never_matters(context):
+    m = AGGREGATORS.build({"type": "query_mil", "hidden_dim": 8, "dropout": 0.0, "context": context, "layers": 1, "heads": 2,
+                           "queries_per_label": 2, "context_dropout": 0.0}, in_dim=6, n_labels=3).eval()
+    x = torch.randn(2, 7, 6)
+    mask = torch.tensor([[1] * 7, [1, 1, 1, 1, 0, 0, 0]], dtype=torch.bool)
+    out = m(x, mask)
+    alone = m(x[1:, :4], mask[1:, :4])
+    torch.testing.assert_close(alone.pooled, out.pooled[1:], atol=1e-5, rtol=1e-5)
+    assert out.pooled.shape == (2, 3, 8) and out.attention.shape == (2, 3, 7)
+    torch.testing.assert_close(out.attention.sum(-1), torch.ones(2, 3))
+    assert float(out.attention[1, :, 4:].abs().max()) == 0.0
+    torch.testing.assert_close(out.pooled, out.attention @ out.instances)
+
+
+def test_query_mil_context_sees_slice_order():
+    """With context along z the result depends on slice order (that is the point); without it, it does not."""
+    x, mask = torch.randn(1, 6, 6), torch.ones(1, 6, dtype=torch.bool)
+    perm = torch.tensor([3, 0, 5, 1, 4, 2])
+    for context, order_matters in (("none", False), ("conv", True), ("transformer", True)):
+        torch.manual_seed(0)
+        m = AGGREGATORS.build({"type": "query_mil", "hidden_dim": 8, "dropout": 0.0, "context": context, "layers": 1,
+                               "heads": 2, "context_dropout": 0.0}, in_dim=6, n_labels=2).eval()
+        same = torch.allclose(m(x, mask).pooled, m(x[:, perm], mask).pooled, atol=1e-5)
+        assert same != order_matters, context

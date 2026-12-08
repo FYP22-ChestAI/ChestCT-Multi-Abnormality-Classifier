@@ -20,7 +20,10 @@ ROOT = Path("outputs/experiments")
 
 # words of an experiment name, as shown; None drops the word (the encoder every model shares)
 _WORDS = {"abmil": "ABMIL", "perlabel": "per-label", "meanpool": "Mean-pool", "mixed": "mixed kernels",
-          "lora": "LoRA", "clsmean": "CLS+mean", "448": "448 px", "dale2s": None}
+          "lora": "LoRA", "clsmean": "CLS+mean", "448": "448 px", "dale2s": None,
+          # Phase 4 (error analysis): p4_qmil_tf_q4 -> "P4 query MIL transformer 4 queries"
+          "p4": "P4", "qmil": "query MIL", "tf": "transformer", "q4": "4 queries", "conv": "conv context",
+          "none": "no context", "cmm": "CLS+mean+max", "win": "soft-tissue window"}
 _IGNORED = {"name", "seed", "device", "output_dir", "data_config", "encode_config"}
 
 

@@ -12,7 +12,9 @@ st.markdown("##### Resource-efficient multi-abnormality classification of chest 
 st.caption("A CT foundation model (DALE-CT-2S, fine-tuned with LoRA in Phase 2) encodes axial slices; an "
            "attention-based multiple-instance classifier reads the stack and scores 18 findings at once. Phase 3 "
            "(LASS) chooses which slices to encode, so the expensive encoder runs on about a tenth of them. The "
-           "clinical report turns each score into **present**, **uncertain** (a person should look) or **absent**.")
+           "clinical report turns each score into **present**, **uncertain** (a person should look) or **absent**. "
+           "Phase 4 analysed the errors finding by finding and kept an ensemble of aggregators. Phase 5 made LASS more "
+           "accurate: four aggregator heads on its slices and 5,000 more training patients.")
 
 r = ui.results()
 models = ui.models()
@@ -20,6 +22,14 @@ if r is None or not models:
     st.stop()
 by_hash = {m.hash8: m for m in models}
 p3 = ui.phase3()
+p4 = ui.phase4()
+P4_KEPT = "P2 + p4_qmil_tf_q4 + p4_cmm_abmil + p4_cmm_qmil_tf_q4  vs  P2 10 seeds"
+p4k = next((r for r in p4["control_test"] if r["tag"] == P4_KEPT), None) if p4 else None
+p5 = ui.phase5()
+P5M, P5P2, P5C = ("Phase-5 LASS (12.8k, 4-head ensemble)", "Phase 2 (6.8k train, all slices)",
+                  "Phase 2 control (12.8k train, all slices)")
+p5t = {r["model"]: r for r in p5["final_models"] if r["split"] == "test"} if p5 else {}
+p5d = {r["model"]: r for r in p5["final_pairs"] if r["split"] == "test"} if p5 else {}
 data = ui.dataset()
 
 best = models[0]
@@ -67,9 +77,36 @@ with left:
             st.caption(f"{pick['method']}, budget {int(pick['k'])}. {pick['exit_rate']:.0%} of scans stop after the "
                        "first half of the budget.")
 
+    if p4k is not None:
+        with st.container(border=True):
+            st.markdown("**Phase 4: error analysis (kept: aggregator ensemble)**")
+            a, b, c = st.columns(3)
+            a.metric("Macro AUROC", f"{p4k['auroc']:.4f}", help="Test, Phase 2 + three Phase-4 aggregator heads.")
+            b.metric("vs 10-seed Phase 2", f"{p4k['d']:+.4f}",
+                     help=f"Test, 95% CI {p4k['lo']:+.4f} to {p4k['hi']:+.4f} (seed-matched control).")
+            c.metric("7 weak findings", f"{p4k['weak7']:+.3f}", help="Mean test change; limited by the slice encoder.")
+            st.caption("Labels, aggregator, CT measurements, HU window and resolution were each tested as the cause of "
+                       "the weak findings; none moves them.")
+
+    if P5M in p5t:
+        with st.container(border=True):
+            st.markdown("**Phase 5: a more accurate LASS model (current best)**")
+            vp2, vc = p5d[f"{P5M} vs {P5P2}"], p5d[f"{P5M} vs {P5C}"]
+            a, b, c = st.columns(3)
+            a.metric("Macro AUROC", f"{p5t[P5M]['auroc']:.4f}", help="Test; 4 aggregator heads on LASS's ~22 slices, "
+                     "trained on 12,775 scans.")
+            b.metric("vs Phase 2", f"{vp2['auroc']:+.4f}", help=f"Test, 95% CI {vp2['lo']:+.4f} to {vp2['hi']:+.4f}.")
+            c.metric("vs Phase 2, same data", f"{vc['auroc']:+.4f}",
+                     help=f"Test, 95% CI {vc['lo']:+.4f} to {vc['hi']:+.4f} (a tie); weak findings {vc['weak7']:+.4f}. "
+                          f"AUPRC {vc['auprc']:+.4f} ({vc['aplo']:+.4f} to {vc['aphi']:+.4f}).")
+            st.caption(f"Same LASS selection as Phase 3, so {pick['flops'] if p3 is not None else 10:.1f} % of the encoder "
+                       "compute. Matches Phase 2 retrained on the same data, and is better on the weak findings.")
+
     for page, label, icon in [("views/dataset.py", "Dataset", ":material/database:"),
                               ("views/compare.py", "Compare models", ":material/leaderboard:"),
                               ("views/selection.py", "Slice selection (Phase 3)", ":material/filter_list:"),
+                              ("views/phase4.py", "Error analysis (Phase 4)", ":material/troubleshoot:"),
+                              ("views/phase5.py", "Better LASS (Phase 5)", ":material/trending_up:"),
                               ("views/criteria.py", "Evaluation criteria", ":material/rule:"),
                               ("views/predict.py", "Predict a scan", ":material/radiology:")]:
         st.page_link(page, label=f"**{label} →**", icon=icon)
@@ -81,11 +118,19 @@ with right:
         pick = p3.row(p3.pick)
         steps.append({"step": "Phase 3|LASS (ours)", "phase": "Phase 3", "auroc": float(pick["auroc"]),
                       "compute": f"{pick['flops']:.1f} % compute"})
+    if p4k is not None:
+        steps.append({"step": "Phase 4|aggregator ensemble", "phase": "Phase 4", "auroc": float(p4k["auroc"]),
+                      "compute": "100 % compute, 4 heads"})
+    if P5M in p5t:
+        steps.append({"step": "Phase 5|LASS + 4 heads + data", "phase": "Phase 5", "auroc": float(p5t[P5M]["auroc"]),
+                      "compute": f"{pick['flops'] if p3 is not None else 10:.1f} % compute"})
     if steps:
         st.markdown("**Where the project stands**")
         st.altair_chart(charts.phase_progress(pd.DataFrame(steps)), width="stretch")
         st.caption("Test macro AUROC of each phase's main model (5-seed ensemble, 3,037 test scans). Phase 3 keeps "
-                   "most of the Phase-2 accuracy at about a tenth of the encoder compute.")
+                   "most of the Phase-2 accuracy at about a tenth of the encoder compute; Phase 4's aggregator "
+                   "ensemble adds a small, replicated gain over Phase 2; Phase 5 brings LASS above Phase 2 at the same "
+                   "tenth of the compute (partly from 5,000 more training patients).")
     tested = [mm for mm in models if mm.score is not None]
     if tested:
         frame = pd.DataFrame([{"model": mm.label, "mean": mm.score, "std": float("nan"), "seeds": len(mm.seeds)}

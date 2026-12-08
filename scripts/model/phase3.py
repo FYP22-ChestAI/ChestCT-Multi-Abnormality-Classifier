@@ -86,7 +86,8 @@ def cmd_train_scout(args):
     train_scout(ScoutCache(OUT / "scout_cache", "train", args.size), ScoutCache(OUT / "scout_cache", "val", args.size),
                 teacher["train"], teacher["val"], tr.volume_ids, va.volume_ids, emb.__getitem__,
                 ctx.reference[0].model.feature_norm, len(ctx.label_names), OUT / "scouts" / args.name, dev,
-                context=args.context, epochs=args.epochs, cos_weight=args.cos_weight, width=args.width, lr=args.lr)
+                context=args.context, epochs=args.epochs, cos_weight=args.cos_weight, width=args.width, lr=args.lr,
+                local_weight=args.local_weight, strata=tuple(args.strata), size=args.size, sharpen=args.sharpen)
 
 
 def cmd_export_scout(args):
@@ -554,6 +555,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("train-scout"); s.add_argument("--name", required=True); s.add_argument("--context", default="conv", choices=["conv", "transformer"])
     s.add_argument("--epochs", type=int, default=15); s.add_argument("--cos-weight", type=float, default=0.5)
     s.add_argument("--width", type=int, default=16); s.add_argument("--lr", type=float, default=1e-3); s.add_argument("--size", type=int, default=64)
+    s.add_argument("--local-weight", type=float, default=0.0, help="Phase 5: weight of the within-stratum KL (0 = Phase-3 scout)")
+    s.add_argument("--strata", type=int, nargs="+", default=[16], help="Phase 5: stratum counts K for the local KL")
+    s.add_argument("--sharpen", type=float, default=1.0, help="Phase 5: power on the in-stratum teacher (>1 = peak-focused)")
     s = sub.add_parser("export-scout"); s.add_argument("--name", required=True); s.add_argument("--size", type=int, default=64)
     s = sub.add_parser("select"); s.add_argument("--selector", required=True); s.add_argument("--k", type=int, required=True)
     s.add_argument("--scout", default="conv"); s.add_argument("--weights", default="prevalence", choices=["prevalence", "equal"])

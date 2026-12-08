@@ -1,0 +1,48 @@
+# Phase 5 step 1: Phase-4 ensemble member (query MIL (transformer z-context, 4 queries/label) on the CLS store) trained and evaluated on the slices the carried-forward LASS
+# (two-stage 16+16, learned acquisition, early exit) selects -- same selection and jitter as p3_ts_lass_fl_16+16_learned_exit.
+name: p5_lass_qmil_tf_q4
+data_config: configs/preprocessing.yaml
+encode_config: configs/model/encode.yaml
+encoder: outputs/adapters/lora_dale2s_kernel_v2/a1a48ce9/seed0/encoder.yaml
+data:
+  source: ctrate
+  run: train-sharp-5800+train-soft-1000
+  train_kernel_classes: null
+  labels: null
+  qc_passed_only: true
+  train_slice_sampler:
+    mode: selected
+    selection: outputs/selection/selections/ts_lass_fl_16+16_learned_exit.npz
+    jitter: 1
+  preload: true
+  eval_slice_sampler:
+    mode: selected
+    selection: outputs/selection/selections/ts_lass_fl_16+16_learned_exit.npz
+features:
+  standardize: true
+aggregator:
+  type: query_mil
+  hidden_dim: 256
+  dropout: 0.25
+  context: transformer
+  layers: 2
+  heads: 4
+  queries_per_label: 4
+head:
+  type: linear
+  dropout: 0.0
+head_prior_bias: true
+loss:
+  type: bce
+optim:
+  optimizer: adamw
+  lr: 0.0002
+  weight_decay: 0.01
+  batch_size: 16
+  max_epochs: 30
+  warmup_epochs: 2
+  grad_clip: 1.0
+  patience: 30
+  monitor: val_macro_auroc
+device: auto
+output_dir: outputs/selection/runs
