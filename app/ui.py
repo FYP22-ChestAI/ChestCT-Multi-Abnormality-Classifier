@@ -140,33 +140,41 @@ def phase5() -> dict | None:
 
 @dataclass(frozen=True)
 class Phase5Model:
-    """The Phase-5 LASS model (outputs/phase5/model/model.json, from scripts/phase5/step6_model.py): 4 heads x 5 seeds
-    on the LASS slice selection, one calibration and set of thresholds for the whole ensemble."""
+    """A Phase-5 LASS model (outputs/phase5/model*/model.json, from scripts/phase5/step6_model.py): the primary model
+    (LASS + query MIL, 5 seeds) or the 4-aggregator ensemble (20 runs); one calibration and set of thresholds each."""
     label: str
     seeds: tuple[Path, ...]
     ensemble_dir: Path
     headline: dict
     config_hash: str = "phase5-lass"
-    fixed_ensemble: bool = True   # only the whole 20-run ensemble has a clinical report
+    fixed_ensemble: bool = True   # the calibration and thresholds belong to the whole seed ensemble
 
     @property
     def hash8(self) -> str:
         return self.config_hash
 
 
-def phase5_model() -> Phase5Model | None:
-    """The Phase-5 LASS model when its model.json, checkpoints and embeddings are all on this machine."""
+PHASE5_MODELS = {  # model folder -> how it is listed (the primary first)
+    "outputs/phase5/model_primary": ("★ Phase-5 LASS model: primary (query MIL, 5 seeds, LASS slices)", "phase5-primary"),
+    "outputs/phase5/model": ("Phase-5 LASS 4-aggregator ensemble (4 heads x 5 seeds, LASS slices)", "phase5-ensemble"),
+}
+
+
+def phase5_models() -> list[Phase5Model]:
+    """The Phase-5 LASS models whose model.json, checkpoints and clinical report are all on this machine, primary first."""
     import json
 
-    path = Path("outputs/phase5/model/model.json")
-    if not path.is_file():
-        return None
-    m = json.loads(path.read_text())
-    seeds = tuple(Path(d) for runs in m["members"].values() for d in runs)
-    if not all((d / "checkpoints" / "best.pt").is_file() for d in seeds) or not Path(m["clinical_dir"]).is_dir():
-        return None
-    return Phase5Model(label=f"★ {m['name']} (4 heads x 5 seeds, LASS slices)", seeds=seeds,
-                       ensemble_dir=Path(m["ensemble_dir"]), headline=m["headline"])
+    out = []
+    for folder, (label, tag) in PHASE5_MODELS.items():
+        path = Path(folder) / "model.json"
+        if not path.is_file():
+            continue
+        m = json.loads(path.read_text())
+        seeds = tuple(Path(d) for runs in m["members"].values() for d in runs)
+        if all((d / "checkpoints" / "best.pt").is_file() for d in seeds) and Path(m["clinical_dir"]).is_dir():
+            out.append(Phase5Model(label=label, seeds=seeds, ensemble_dir=Path(m["ensemble_dir"]), headline=m["headline"],
+                                   config_hash=tag))
+    return out
 
 
 @st.cache_data(show_spinner="Reading the dataset…")

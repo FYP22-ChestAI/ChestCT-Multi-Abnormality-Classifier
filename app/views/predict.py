@@ -19,8 +19,7 @@ ui.page_header("Predict a scan", "Choose a model and a CT scan from the validati
 # a model needs its seed ensemble's calibration and thresholds (<config>/ensemble) for the clinical states; the
 # Phase-4 analysis runs have none and are shown on the Phase 4 page instead
 models = [m for m in ui.models() if m.can_predict and (m.ensemble_dir.is_dir() or len(m.seeds) == 1)]
-p5 = ui.phase5_model()  # the current best model (Phase 5) first
-models = ([p5] if p5 is not None else []) + models
+models = ui.phase5_models() + models  # the Phase-5 LASS models first: the primary, then the 4-aggregator ensemble
 if not models:
     st.info("No model can predict on this machine: it needs the model's checkpoints and slice embeddings "
             "(data/embeddings/).")
@@ -30,14 +29,15 @@ by_label = {m.label: m for m in models}
 # ------------------------------------------------------------------ choose the model and the scan
 with st.container(border=True):
     c1, c2, c3 = st.columns([3, 1.3, 1.2])
-    model = by_label[c1.selectbox("Model", list(by_label), help="★ = the Phase-5 LASS model (the current best: reads "
-                                  "about 22 of ~230 slices). The others are sorted by test macro AUROC, best first. "
+    model = by_label[c1.selectbox("Model", list(by_label), help="★ = the Phase-5 LASS primary model (one aggregator, "
+                                  "query MIL, 5 seeds; reads about 22 of ~230 slices). Next is the Phase-5 4-aggregator "
+                                  "ensemble (20 runs, slightly more accurate). The others are sorted by test macro AUROC, best first. "
                                   "Models whose slice embeddings are not on this machine are not listed.")]
     fixed = getattr(model, "fixed_ensemble", False)
     seeds = c2.selectbox("Seeds", [ENSEMBLE] if fixed else
                          [ENSEMBLE] + [f"Seed {d.name.removeprefix('seed')}" for d in model.seeds],
                          help="The ensemble averages the seeds' probabilities, as the clinical report does."
-                              + (" The Phase-5 model is calibrated as one 20-run ensemble, so it is used whole."
+                              + (" A Phase-5 model is calibrated as one seed ensemble, so it is used whole."
                                  if fixed else ""))
     # no default when another page (Dataset -> "Predict this scan") already chose the value
     split = SPLITS[c3.segmented_control("Data split", list(SPLITS), key="split",

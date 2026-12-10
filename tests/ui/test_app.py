@@ -99,8 +99,10 @@ def test_models_are_listed_best_first_with_unique_names():
     assert models and len({m.label for m in models}) == len(models)
     tested = [m.score for m in models if m.score is not None]
     assert tested == sorted(tested, reverse=True)
-    best = models[0]  # the seed ensemble's test AUROC is the one the progress reports quote
-    assert best.hash8 == "0b5dffaa" and round(best.ensemble_auroc, 4) == 0.8289
+    # the Phase-2 reference (seed-ensemble test AUROC, the one the progress reports quote); later runs on more
+    # training data (Phase 5) may rank above it
+    ref = next(m for m in models if m.hash8 == "0b5dffaa")
+    assert round(ref.ensemble_auroc, 4) == 0.8289
 
 
 @needs_models

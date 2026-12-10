@@ -14,7 +14,8 @@ st.caption("A CT foundation model (DALE-CT-2S, fine-tuned with LoRA in Phase 2) 
            "(LASS) chooses which slices to encode, so the expensive encoder runs on about a tenth of them. The "
            "clinical report turns each score into **present**, **uncertain** (a person should look) or **absent**. "
            "Phase 4 analysed the errors finding by finding and kept an ensemble of aggregators. Phase 5 made LASS more "
-           "accurate: four aggregator heads on its slices and 5,000 more training patients.")
+           "accurate with 5,000 more training patients and a stronger aggregation head (query MIL), and compared every "
+           "aggregator with its full-slice twin.")
 
 r = ui.results()
 models = ui.models()
@@ -30,6 +31,8 @@ P5M, P5P2, P5C = ("Phase-5 LASS (12.8k, 4-head ensemble)", "Phase 2 (6.8k train,
                   "Phase 2 control (12.8k train, all slices)")
 p5t = {r["model"]: r for r in p5["final_models"] if r["split"] == "test"} if p5 else {}
 p5d = {r["model"]: r for r in p5["final_pairs"] if r["split"] == "test"} if p5 else {}
+p5g = {r["key"]: r for r in p5.get("grid_models", []) if r["split"] == "test"} if p5 else {}
+p5gp = {(r["new"], r["old"]): r for r in p5.get("grid_pairs", []) if r["split"] == "test"} if p5 else {}
 data = ui.dataset()
 
 best = models[0]
@@ -88,7 +91,23 @@ with left:
             st.caption("Labels, aggregator, CT measurements, HU window and resolution were each tested as the cause of "
                        "the weak findings; none moves them.")
 
-    if P5M in p5t:
+    if "lass_qmil" in p5g:
+        with st.container(border=True):
+            st.markdown("**Phase 5: a more accurate LASS model (current method)**")
+            pm, vb, ve = p5g["lass_qmil"], p5gp[("lass_qmil", "full_abmil")], p5gp[("lass_ens", "lass_qmil")]
+            a, b, c = st.columns(3)
+            a.metric("Macro AUROC", f"{pm['auroc']:.4f}", help="Test; LASS + query MIL (one aggregator, 5 seeds) on "
+                     "LASS's ~22 slices, trained on 12,775 scans.")
+            b.metric("vs full slices, same data", f"{vb['auroc']:+.4f}",
+                     help=f"Test, 95% CI {vb['auroc_lo']:+.4f} to {vb['auroc_hi']:+.4f}, against reading every slice "
+                          f"with the Phase-2 head on the same 12,775 scans. AUPRC {vb['auprc']:+.4f} "
+                          f"({vb['auprc_lo']:+.4f} to {vb['auprc_hi']:+.4f}).")
+            c.metric("4-aggregator ensemble", f"{p5g['lass_ens']['auroc']:.4f}", f"{ve['auroc']:+.4f}",
+                     help=f"A separate, performance-oriented result (20 networks). Test, 95% CI of the gain over the "
+                          f"primary {ve['auroc_lo']:+.4f} to {ve['auroc_hi']:+.4f}.")
+            st.caption(f"Same LASS selection as Phase 3, so {pick['flops'] if p3 is not None else 10:.1f} % of the encoder "
+                       "compute; the head is negligible next to the encoder.")
+    elif P5M in p5t:
         with st.container(border=True):
             st.markdown("**Phase 5: a more accurate LASS model (current best)**")
             vp2, vc = p5d[f"{P5M} vs {P5P2}"], p5d[f"{P5M} vs {P5C}"]
@@ -121,7 +140,10 @@ with right:
     if p4k is not None:
         steps.append({"step": "Phase 4|aggregator ensemble", "phase": "Phase 4", "auroc": float(p4k["auroc"]),
                       "compute": "100 % compute, 4 heads"})
-    if P5M in p5t:
+    if "lass_qmil" in p5g:
+        steps.append({"step": "Phase 5|LASS + QMIL (primary)", "phase": "Phase 5", "auroc": float(p5g["lass_qmil"]["auroc"]),
+                      "compute": f"{pick['flops'] if p3 is not None else 10:.1f} % compute"})
+    elif P5M in p5t:
         steps.append({"step": "Phase 5|LASS + 4 heads + data", "phase": "Phase 5", "auroc": float(p5t[P5M]["auroc"]),
                       "compute": f"{pick['flops'] if p3 is not None else 10:.1f} % compute"})
     if steps:
@@ -129,8 +151,8 @@ with right:
         st.altair_chart(charts.phase_progress(pd.DataFrame(steps)), width="stretch")
         st.caption("Test macro AUROC of each phase's main model (5-seed ensemble, 3,037 test scans). Phase 3 keeps "
                    "most of the Phase-2 accuracy at about a tenth of the encoder compute; Phase 4's aggregator "
-                   "ensemble adds a small, replicated gain over Phase 2; Phase 5 brings LASS above Phase 2 at the same "
-                   "tenth of the compute (partly from 5,000 more training patients).")
+                   "ensemble adds a small, replicated gain over Phase 2; Phase 5's primary LASS model (one query-MIL head) "
+                   "matches reading every slice on the same, larger training set at the same tenth of the compute.")
     tested = [mm for mm in models if mm.score is not None]
     if tested:
         frame = pd.DataFrame([{"model": mm.label, "mean": mm.score, "std": float("nan"), "seeds": len(mm.seeds)}
