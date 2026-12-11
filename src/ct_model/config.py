@@ -25,7 +25,7 @@ DEFAULT_ENCODERS_DIR = "configs/model/encoders"
 _WEIGHT_SOURCES = ("hf_safetensors", "local_safetensors", "timm_pretrained", "none")
 _TRANSFORMS = ("clip_zscore", "multi_window")
 _RESIZE_MODES = ("bilinear", "bicubic", "nearest")
-_POOLINGS = ("cls", "mean_patch", "cls_mean")
+_POOLINGS = ("cls", "mean_patch", "cls_mean", "cls_mean_max", "cls_grid")
 _STORE_DTYPES = ("float16", "float32")
 _DEVICES = ("auto", "cuda", "cpu")
 _AMP_DTYPES = ("auto", "bfloat16", "float16", "float32")
@@ -113,16 +113,26 @@ class EncoderConfig:
     pooling: str = "cls"
     store_dtype: str = "float16"
     lora: dict | None = None  # phase 2 -- see ct_model.encoders.lora
+    # phase 5, pooling "cls_grid" only: an .npz with ``grid`` (G), ``mean`` (D,) and ``components`` (D, k), the PCA of
+    # the patch-token region means (scripts/phase5/step2_fit_grid_pca.py). Slice vector = [CLS, G*G regions x k].
+    grid_projection: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name:
             raise ValueError("encoder name is required")
         _check(self.pooling, _POOLINGS, "pooling")
         _check(self.store_dtype, _STORE_DTYPES, "store_dtype")
+        if (self.pooling == "cls_grid") != (self.grid_projection is not None):
+            raise ValueError('grid_projection is required with pooling "cls_grid", and only allowed with it')
 
     def fingerprint(self) -> str:
         """A short, stable hash of every setting that affects the embeddings."""
-        payload = json.dumps(asdict(self), sort_keys=True, default=list).encode("utf-8")
+        d = asdict(self)
+        if d["grid_projection"] is None:  # added in phase 5: leave every earlier store's fingerprint unchanged
+            del d["grid_projection"]
+        else:  # the projection's CONTENT decides the embeddings, not its path
+            d["grid_projection"] = hashlib.sha256(Path(d["grid_projection"]).read_bytes()).hexdigest()
+        payload = json.dumps(d, sort_keys=True, default=list).encode("utf-8")
         return hashlib.sha256(payload).hexdigest()[:16]
 
     @property

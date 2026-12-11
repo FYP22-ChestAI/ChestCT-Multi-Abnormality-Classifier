@@ -72,7 +72,7 @@ sources:
 
 preprocess:
   target_spacing_zyx: [1.5, 0.75, 0.75]   # mm: [slice thickness, row, col] -- CT-CLIP reference
-  target_size_hw: [224, 224]              # must be a multiple of 14 (DINOv2 ViT-*/14 patch size)
+  target_size_hw: [224, 224]              # multiple of 16 (DALE-CT-2S patch); why 224 and not 256/512: docs/preprocessing/data_contract.md
   crop_margin: 4                          # voxels of padding around the foreground box
   crop_threshold_hu: -500.0               # above this = "tissue" for the crop mask
   crop_cc_downsample: 4                   # downsample factor for the connected-component search only (memory safety)

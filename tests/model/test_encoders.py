@@ -71,6 +71,49 @@ def test_other_poolings(pooling, dim):
         assert enc(torch.zeros(2, 32, 32, dtype=torch.int16)).shape == (2, dim)
 
 
+def test_cls_mean_max_is_cls_mean_and_max_of_the_patch_tokens():
+    enc = build_encoder(_tiny("cls_mean_max"))
+    hu = torch.randint(-1000, 800, (3, 32, 32), dtype=torch.int16)
+    with torch.inference_mode():
+        out = enc(hu)
+        tok = enc.model.forward_features(enc.input_transform(hu))
+    patches = tok[:, enc.model.num_prefix_tokens:]
+    assert out.shape == (3, 576)
+    torch.testing.assert_close(out, torch.cat([tok[:, 0], patches.mean(1), patches.amax(1)], dim=1))
+
+
+def test_cls_grid_is_cls_plus_projected_region_means(tmp_path):
+    # 64 px input, patch 16 -> a 4x4 patch grid; grid 2 -> each region is a 2x2 block of patches
+    rng = np.random.default_rng(0)
+    mean, comps = rng.normal(size=192).astype(np.float32), rng.normal(size=(192, 8)).astype(np.float32)
+    proj = tmp_path / "pca.npz"
+    np.savez(proj, grid=np.int64(2), mean=mean, components=comps)
+    enc = build_encoder(_tiny("cls_grid", size=64, grid_projection=str(proj)))
+    assert enc.embed_dim == 192 + 4 * 8
+    hu = torch.randint(-1000, 800, (3, 64, 64), dtype=torch.int16)
+    with torch.inference_mode():
+        out = enc(hu)
+        tok = enc.model.forward_features(enc.input_transform(hu))
+    p = tok[:, enc.model.num_prefix_tokens:].reshape(3, 4, 4, 192)
+    top_right = p[:, :2, 2:].reshape(3, 4, 192).mean(1)  # row 0, column 1 -> region index 1
+    want = (top_right - torch.from_numpy(mean)) @ torch.from_numpy(comps)
+    assert out.shape == (3, 192 + 32)
+    torch.testing.assert_close(out[:, :192], tok[:, 0])
+    torch.testing.assert_close(out[:, 192 + 8:192 + 16], want, rtol=1e-4, atol=1e-4)
+
+
+def test_cls_grid_fingerprint_follows_the_projection_content(tmp_path):
+    proj = tmp_path / "pca.npz"
+    np.savez(proj, grid=np.int64(2), mean=np.zeros(192, np.float32), components=np.eye(192, 8, dtype=np.float32))
+    a = _tiny("cls_grid", size=64, grid_projection=str(proj)).fingerprint()
+    np.savez(proj, grid=np.int64(2), mean=np.ones(192, np.float32), components=np.eye(192, 8, dtype=np.float32))
+    assert _tiny("cls_grid", size=64, grid_projection=str(proj)).fingerprint() != a
+    with pytest.raises(ValueError, match="grid_projection"):
+        _tiny("cls_grid")
+    with pytest.raises(ValueError, match="grid_projection"):
+        _tiny("cls", grid_projection=str(proj))
+
+
 def test_input_must_fit_patch_size_channels_and_embed_dim():
     with pytest.raises(ValueError, match="multiple of"):
         build_encoder(_tiny(size=30))

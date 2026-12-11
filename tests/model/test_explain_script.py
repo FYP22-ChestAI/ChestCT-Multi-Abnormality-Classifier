@@ -87,3 +87,15 @@ def test_random_init_store_gets_no_heatmaps(mini_project, monkeypatch, capsys, t
     # slice-level evidence (L1) needs no encoder, so it still works
     assert call(monkeypatch, "explain_volume", "--experiment-dir", run, "--volume-id", "valid_1_a_1",
                 "--labels", "emphysema", "--device", "cpu") == 0
+
+
+def test_all_labels_explains_every_label_and_later_runs_keep_earlier_findings(mini_project, monkeypatch, capsys, tmp_path):
+    run = _train_tiny(mini_project, monkeypatch, tmp_path, local_weights=False)
+    base = ["explain_volume", "--experiment-dir", run, "--volume-id", "valid_1_a_1", "--device", "cpu"]
+    assert call(monkeypatch, *base, "--all-labels") == 0
+    out = run / "explain" / "valid_1_a_1"
+    all_labels = json.loads((out / "evidence.json").read_text())["labels"]
+    assert len(all_labels) == len(list(out.glob("*.png"))) > 1  # absent ones included, one figure each
+    assert call(monkeypatch, *base, "--labels", "emphysema") == 0  # a smaller rerun does not drop the others
+    assert set(json.loads((out / "evidence.json").read_text())["labels"]) == set(all_labels)
+    assert call(monkeypatch, *base, "--all-labels", "--labels", "emphysema") != 0  # exclusive

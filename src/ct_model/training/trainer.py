@@ -125,7 +125,7 @@ def train_experiment(cfg: ExperimentConfig, log: Callable[[str], None] = say) ->
     kernels = cfg.data.train_kernel_classes
     sampler = SliceSampler(**cfg.data.train_slice_sampler)
     train_ds = data.dataset("train", kernels, preload=cfg.data.preload, sampler=sampler, seed=cfg.seed)
-    val_ds = data.dataset("val", kernels, preload=cfg.data.preload)
+    val_ds = data.dataset("val", kernels, preload=cfg.data.preload, sampler=SliceSampler(**cfg.data.eval_slice_sampler))
     names = data.label_names
 
     cfg_hash = config_hash(cfg, data.store.dir.name, data.manifest_sha256)

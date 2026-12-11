@@ -51,14 +51,10 @@ python scripts/model/check_encoder.py --run train-sharp
 python scripts/model/encode_volumes.py --run train-sharp
 ```
 
-## Control panel (Streamlit)
+## Demo app (Streamlit)
 
-Every script can also be run from a browser UI. It shows each step in pipeline order, with every argument
-pre-filled with the value the script would use anyway, read from the same YAML configs. Hover over ⓘ on a
-field to see what it means and which config the default comes from. Change only what you need: the
-page shows the exact command (only changed arguments are added). **Run** starts it as a background job
-that keeps going if the browser is closed. **Jobs** shows live logs and a Stop button, and **Results**
-compares finished experiments.
+A read-only browser app for demos and for looking at results. It runs nothing in the background: training,
+evaluation and reports run from the scripts above.
 
 ```bash
 python -m pip install -e ".[ui]"
@@ -67,20 +63,42 @@ python -m pip install -e ".[ui]"
 streamlit run app/main.py
 ```
 
-**Run whole pipeline** does every step in one click: choose the run, the experiments and the seeds. Each
-step is checked against what is already saved (worklist, ingested chunks, manifest, QC report, splits,
-embeddings, trained runs by config hash, evaluations), and only the missing steps run, in order, as one
-background job that stops at the first failure. Settings you changed on a step's own page are used too.
+- **Overview**: where each phase got to (test macro AUROC of the 5-seed ensemble, Phase 3 at its compute),
+  the best model, and the LASS configuration carried forward.
+- **Dataset**: scans and patients per split, sharp / soft kernels, scanners, age, slices per scan; how often
+  each finding is in the report, findings per scan and which findings appear together; and a viewer for any
+  train / validation / test scan (axial, coronal, sagittal at the scan's real proportions) with its report
+  labels and a button to predict it.
+- **Compare models**: pick any trained models and compare them on the test or validation split: overall
+  metrics (on test the seed ensemble, as in the progress reports, with single seeds as ticks), per finding,
+  by scanner kernel (sharp vs soft), the clinical operating point (false alarms per scan vs sensitivity), and
+  training curves.
+- **Slice selection**: Phase 3 (LASS and every comparator, 174 configurations): accuracy against compute,
+  every method at one budget with 95 % CIs, the Phase-3 targets, the best of each family per budget, and the
+  full table. Read from the newest `outputs/reports/<version>/data.json` (the Phase-3 report's numbers).
+- **Criteria**: the per-finding clinical gate of any model, the Phase-2 gate against the Phase-1 baseline
+  (`ct_model.clinical.phase_gate`), and the Phase-3 targets against Phase 2.
+- **Predict a scan**: pick a model (one seed, or the ensemble of its seeds) and any validation or test scan.
+  The model runs live on the scan's stored slice embeddings, and shows present / uncertain / absent for
+  all 18 findings next to the report labels, then which slices drove each finding (with Grad-CAM inside
+  the top slices on a GPU). The ensemble output is exactly what the clinical report gives for that scan.
 
-On the server, open it from your laptop through an SSH tunnel (`ssh -L 8501:localhost:8501 <server>`,
-then http://localhost:8501). Job logs go to `outputs/ui_jobs/`.
+Everything is read from `outputs/experiments/`, so newly trained models appear by themselves. Live
+prediction needs the model's embedding store under `data/embeddings/` and the HU cache. Models whose
+store is not on the machine are left out of **Predict a scan**.
 
-To add a script: give it a module-level `build_parser()` (like `scripts/model/train_mil.py`), then add one
-`ScriptSpec` to [app/registry.py](app/registry.py). Its fields are read from the parser. Optional extras:
-plain-language labels and tooltips in [app/arg_docs.yaml](app/arg_docs.yaml), and a defaults resolver in
-`app/defaults.py`. New experiment YAMLs, runs and encoders appear in the dropdowns automatically. To make
-a new script part of the one-click pipeline, also add a `Stage` to `app/pipeline.py` and a status check
-("is it done?") to `app/status.py`.
+- **GPU**: live use of the server's GPU (busy %, memory, temperature, power, the last 15 minutes as a
+  chart) and which processes of any user hold GPU memory, refreshed every 2 seconds.
+
+Predictions run on the CPU (~30 ms a scan), so the app holds no GPU memory next to training jobs.
+Grad-CAM borrows the GPU for a few seconds when at least 2.5 GB are free, and otherwise runs on the CPU
+(~20 s).
+
+On the server the app runs all the time at http://10.8.100.18:8501 (reach it over the VPN):
+`app/serve.sh` starts it in the tmux session `demo_app` and starts it again whenever it stops, and the
+cron `@reboot` job (`outputs/jobs/autostart.sh`) starts that session after every reboot. After pulling new
+code, restart it with `pkill -f "streamlit run app/main.py"` (it comes back within 5 s); stop it for good
+with `tmux kill-session -t demo_app`. Its log is `outputs/jobs/demo_app.log`.
 
 ## Project layout
 
@@ -122,8 +140,8 @@ scripts/preprocessing/            make_worklist.py, ingest.py, merge_manifests.p
                                   make_kernel_table.py, kernel_survey.py
 scripts/model/                    encode_volumes.py, check_encoder.py, train_mil.py, evaluate_mil.py,
                                   clinical_report.py, summarize_experiments.py, explain_volume.py
-app/                              Streamlit control panel: registry.py (scripts by phase), one generic page per script,
-                                  background jobs (outputs/ui_jobs/), results viewer
+app/                              Streamlit demo app: catalog.py (models), scan.py (live prediction), charts.py,
+                                  views/ (Overview, Compare models, Predict a scan)
 tests/preprocessing/, tests/model/, tests/ui/  pytest, synthetic data and fake backends: no download or network needed
 notebooks/                        Colab notebooks for trying the pipeline on a small sample; encoder_embeddings_report,
                                   experiments_report, clinical_report, evidence_viewer

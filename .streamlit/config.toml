@@ -1,4 +1,4 @@
-# Streamlit settings for the control panel (streamlit run app/main.py).
+# Streamlit settings for the demo app (streamlit run app/main.py).
 [server]
 headless = true            # no browser pop-up on the server; open the URL (or an SSH tunnel to it) yourself
 runOnSave = false

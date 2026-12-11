@@ -55,6 +55,12 @@ def config_hash(cfg: ExperimentConfig, store_name: str, manifest_sha256: str) ->
     settings = cfg.to_dict()
     for key in NOT_HASHED:
         settings.pop(key, None)
+    if settings.get("data", {}).get("eval_slice_sampler") == {"mode": "all"}:
+        settings["data"].pop("eval_slice_sampler")  # the default: configs from before it existed keep their hash
+    for key in ("train_slice_sampler", "eval_slice_sampler"):
+        spec = settings.get("data", {}).get(key)
+        if spec and spec.get("mode") == "selected":  # the file's content, not only its path, defines the run
+            spec["selection_sha256"] = file_sha256(spec["selection"])
     payload = {"config": settings, "embedding_store": store_name, "manifest_sha256": manifest_sha256}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 

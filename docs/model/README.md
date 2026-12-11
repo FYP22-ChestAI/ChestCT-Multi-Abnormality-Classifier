@@ -450,6 +450,44 @@ it passes the gate for slice selection.
 - Val takes a few minutes per epoch.
 - The adapted store takes about 80 minutes to encode.
 
+## Phase 3: slice selection (LASS)
+
+The encoder is frozen (LoRA v2, `0b5dffaa` heads are the full-slice reference). A **selector** decides which slices
+of a volume are encoded; the MIL heads are then **retrained on the bags it produces**, and thresholds are re-fit at
+that budget. Everything runs on the stored embeddings: encoding k chosen slices gives exactly those rows of the store.
+Design and variants: docs/model/architecture.md ("Phase 3"); code: `src/ct_model/selection/`.
+
+**How a selector plugs into training.** A selector writes a *selection file* (`outputs/selection/selections/<tag>.npz`:
+the slice indices of every train / val / test volume). An experiment then sets
+
+```yaml
+data:
+  train_slice_sampler: {mode: selected, selection: outputs/selection/selections/<tag>.npz, jitter: 1}  # +-1 slice augmentation
+  eval_slice_sampler:  {mode: selected, selection: outputs/selection/selections/<tag>.npz}           # val, thresholds, test
+```
+
+`eval_slice_sampler` (new; default `{mode: all}`, which keeps every older config hash) is what val, the thresholds
+and `evaluate_mil.py` see. The config hash covers the selection file's sha256. The uniform baseline needs no file:
+`train_slice_sampler: {mode: random_k, k: K}`, `eval_slice_sampler: {mode: uniform_k, k: K}`.
+
+**Steps** (`scripts/model/phase3.py`, each skips what exists; all outputs under `outputs/selection/`):
+
+| step | command | what it makes |
+|---|---|---|
+| scout input | `phase3.py scout-cache` | every slice at 64 px, uint8, DALE HU window (~10 GB, ~6 min) |
+| teacher | `phase3.py teacher` | per-label full-slice attention: 5-seed ensemble on val / test, cross-fitted (5 patient folds) on train |
+| scout | `phase3.py train-scout --name conv --context conv`, then `export-scout --name conv` | the slice scout, its outputs for every volume, its measured FLOPs (`scouts/<name>/cost.json`) |
+| single pass | `phase3.py select --selector lass_fl --k 16` | a selection file (selectors: uniform, random, facility, maxinfo, dpp, divprune, cluster, pagerank_topk, pagerank_segment, relevance_fl, lass_fl, attn_fl, oracle_top, oracle_strat) |
+| two stage | `phase3.py two-stage --stage1 lass_fl --k1 8 --k2 8 --policy learned --exit` | pass-1 heads (cross-fitted), acquisition network, early exit, K2 allocation |
+| V5 | `phase3.py v5 --k 8` | the scout fine-tuned through a differentiable top-k |
+| experiment | `phase3.py experiment --tag <tag>` (or `--uniform K`, `--stride S`) | `outputs/selection/experiments/<tag>.yaml` for train_mil.py |
+| heads | `train_mil.py --experiment outputs/selection/experiments/<tag>.yaml --seed 0..4` | runs under `outputs/selection/runs/` |
+| compare | `phase3.py compare` | `outputs/selection/compare/summary_val.csv` (+ per label): Δ vs all slices, Δ vs uniform at the same k with a paired patient-bootstrap CI, worst label, encoder FLOPs (scout included), teacher-attention recall |
+
+The whole plan runs as `outputs/jobs/phase3/pipeline.sh` (tmux `p3_pipeline`) with a head-training worker
+(`heads_worker.sh`, tmux `p3_heads`, 3 seeds at a time). Test is scored once, for the chosen configuration and
+uniform at the same budget: `evaluate_mil.py` per seed, then `clinical_report.py` on the config folder.
+
 ## Experiment tracking: MLflow / DagsHub
 
 `outputs/` stays the source of truth. `scripts/model/export_mlflow.py` publishes a shareable view of it to an
@@ -513,8 +551,13 @@ Or use `notebooks/evidence_viewer.ipynb`, which calls the same functions interac
 **Which slices (L1).** The exact contribution of every slice to the label's logit: positive pushes
 towards "present". These come from the trained model alone, with no approximation.
 
-**Where in the slice (L2, `--heatmaps`).** A Grad-CAM map over the top slices. The encoder is rebuilt
-from the embedding store's own record, and its re-encoded slice must match the stored embedding.
+**Where in the slice (L2, `--heatmaps`).** A gradient x activation map (per-patch Grad-CAM) over the top
+slices, taken on the tokens entering the encoder's last block. The encoder is rebuilt from the embedding
+store's own record, and its re-encoded slice must match the stored embedding. Two things were learned on the
+real LoRA encoder: the last block's own output gives an all-zero map with CLS pooling (only the CLS token
+reaches the embedding), and classic Grad-CAM (channel weights averaged over patches) highlights the body
+outline and background instead of the chest. Diffuse findings such as cardiomegaly still do not beat random
+patches in the deletion check, so treat the map as a hint, not a localisation.
 
 Output goes to `<run>/explain/<volume_id>/`: one PNG per label plus `evidence.json` (probabilities,
 val thresholds, top slices and their contributions).
