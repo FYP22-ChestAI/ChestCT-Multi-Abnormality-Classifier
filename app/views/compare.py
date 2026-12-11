@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from app import charts, ui
+from app import charts, names, ui
 from app.scan import readable
 
 METRICS = {"macro_auroc": "Macro AUROC", "macro_auprc": "Macro AUPRC", "micro_auroc": "Micro AUROC",
@@ -22,10 +22,30 @@ if r is None or not models:
     st.stop()
 by_label = {m.label: m for m in models}
 label_of = {m.config_hash: m.label for m in models}
+# the models the progress reports compare: the Phase-5 primary, its full-slice twin, the equal-data baseline,
+# the Phase-2 model and the Phase-3 LASS model
+DEFAULT = ["P5 · LASS · QMIL · 12.8k ★", "P5 · Full · QMIL · 12.8k", "P5 · Full · ABMIL · 12.8k",
+           "P2 · Full · ABMIL · 6.8k", "P3 · LASS · ABMIL · 6.8k"]
+
+st.caption(names.LEGEND)
+f1, f2 = st.columns([3, 2])
+phases = sorted({names.parts(m.label)["phase"] for m in models}, reverse=True)
+pick_phase = f1.pills("Phase", phases, selection_mode="multi", default=phases, key="cmp_phase",
+                      help="Which project phase trained the model.") or phases
+pick_slices = f2.pills("Slices", ["Full", "LASS"], selection_mode="multi", default=["Full", "LASS"], key="cmp_slices",
+                       help="Full: the model reads every slice (~226 per scan). LASS: only the ~22 slices LASS "
+                            "selects (10% of the encoder compute).") or ["Full", "LASS"]
+shown = sorted((m for m in models if names.parts(m.label)["phase"] in pick_phase
+                and names.parts(m.label)["slices"] in pick_slices),
+               key=lambda m: (names.parts(m.label)["phase"], m.score or 0.0), reverse=True)
+options = [m.label for m in shown]
 
 c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
-chosen = c1.multiselect("Models", list(by_label), default=list(by_label)[:5], placeholder="Choose models…",
-                        help="Sorted by test macro AUROC (then validation). The default is the five best.")
+chosen = c1.multiselect("Models", options, default=[d for d in DEFAULT if d in options] or options[:5],
+                        placeholder="Choose models…",
+                        help="Newest phase first, then by test macro AUROC (seed ensemble). The default is the "
+                             "Phase-5 primary model, its full-slice twin, the equal-data ABMIL baseline, the Phase-2 "
+                             "model and the Phase-3 LASS model.")
 split = c2.segmented_control("Data split", ["Test", "Validation"], default="Test",
                              help="Test: held-out scans, evaluated once per seed. Validation: used to pick the "
                                   "best epoch and the thresholds.") or "Test"

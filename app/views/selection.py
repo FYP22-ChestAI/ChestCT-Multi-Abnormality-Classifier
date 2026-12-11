@@ -56,8 +56,8 @@ with tab_trade:
                                               TARGET_AUROC if metric == "d_auroc" else TARGET_AUPRC, TARGET_COMPUTE),
                     width="stretch")
     st.caption("Each dot is one configuration (method × budget). Green area = within the Phase-3 targets: loss no "
-               "worse than −0.005 at ≤ 10 % of the Phase-2 compute. Dashed line = Phase 2. Diamond = LASS carried "
-               "forward. All methods follow one curve: fewer slices, more loss. Scroll to zoom, drag to pan, "
+               "worse than −0.005 at ≤ 10 % of the Phase-2 compute. Dashed line = Phase 2. Diamond = the chosen "
+               "LASS configuration (P3 · LASS · ABMIL). All methods follow one curve: fewer slices, more loss. Scroll to zoom, drag to pan, "
                "double-click to reset.")
 
 with tab_budget:
@@ -87,7 +87,7 @@ with tab_targets:
                 for name, d in p3.per_label.items() for f, v in d.items()]
         st.markdown("**Change in AUROC per finding (test)**")
         st.altair_chart(charts.finding_change(pd.DataFrame(rows), TARGET_WORST), width="stretch")
-        st.caption("Bars: LASS carried forward (green = within the −0.010 single-finding target, red = beyond). "
+        st.caption("Bars: the chosen LASS configuration, P3 · LASS · ABMIL (green = within the −0.010 single-finding target, red = beyond). "
                    "Rings: uniform 16 slices.")
 
 with tab_best:

@@ -10,7 +10,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from app import ui
+from app import names, ui
 
 ui.page_header("Phase 5 · a more accurate LASS model",
                "LASS (Phase 3) reads about 22 of ~230 slices per scan, a tenth of the encoder compute, but lost 0.003 "
@@ -30,12 +30,11 @@ P2, P3, CTRL, P5, P5H = ("Phase 2 (6.8k train, all slices)", "Phase-3 LASS (6.8k
                          "Phase-5 LASS (12.8k, 4-head ensemble)", "Phase-5 LASS, LASS head only (12.8k)")
 PRIM, FQ, FENS = ("Phase-5 LASS primary (12.8k, QMIL)", "Full slices + QMIL (12.8k)",
                   "Full slices + 4-aggregator ensemble (12.8k)")
-SHORT = {P2: "Phase 2 (6.8k)", P3: "Phase-3 LASS (6.8k)", CTRL: "Full + ABMIL (baseline)", P5: "LASS + 4-agg. ensemble",
-         P5H: "LASS + ABMIL", PRIM: "LASS + QMIL ★ primary", FQ: "Full + QMIL", FENS: "Full + 4-agg. ensemble"}
+SHORT = {k: names.display(k) for k in (P2, P3, CTRL, P5, P5H, PRIM, FQ, FENS)}  # the app's naming convention
 p3 = ui.phase3()
 flops = float(p3.row(p3.pick)["flops"]) if p3 is not None else 10.0
-AGG = {"abmil": "ABMIL (CLS)", "qmil": "Query MIL (CLS)", "cmm_abmil": "ABMIL (CLS+mean+max)",
-       "cmm_qmil": "Query MIL (CLS+mean+max)", "ens": "4-aggregator ensemble"}
+AGG = {"abmil": "ABMIL", "qmil": "QMIL", "cmm_abmil": "CMM-ABMIL", "cmm_qmil": "CMM-QMIL", "ens": "4-head ensemble"}
+PRIM_NAME, BASE_NAME, ENS_NAME = "P5 · LASS · QMIL · 12.8k ★", "P5 · Full · ABMIL · 12.8k", "P5 · LASS · 4-head ensemble · 12.8k"
 
 
 def nice(s: str) -> str:
@@ -59,8 +58,15 @@ def colour_ci(value) -> str:
 
 
 def short(label: str) -> str:
-    """Grid model label -> a short name for tables and charts."""
-    return (label.replace("Full slices + ", "Full + ").replace(" ★ primary", " ★").replace("4-aggregator", "4-agg."))
+    """Grid model label -> the app's naming convention (app/names.py)."""
+    return names.display(label)
+
+
+def step_label(r: dict) -> str:
+    """A step-1/1b/1c row -> the convention when it is one LASS experiment on 6.8k scans, else its own description."""
+    if "+" in r["model"] or r["model"] not in names.EXPERIMENTS:
+        return r["label"]
+    return names.model_name(r["model"], True, 6826)
 
 
 # step-3 results (Phase 2 / Phase-3 LASS on 6.8k) and the step-7 grid (every model on 12.8k)
@@ -75,23 +81,24 @@ ens_t = GP[("test", "lass_ens", "lass_qmil")]
 prim_t, base_t = G[("test", "lass_qmil")], G[("test", "full_abmil")]
 
 m = st.columns(5)
-m[0].metric("Test macro AUROC, LASS + QMIL (primary)", f"{prim_t.auroc:.4f}", border=True,
+m[0].metric(f"Test macro AUROC · {PRIM_NAME}", f"{prim_t.auroc:.4f}", border=True,
             help=f"One aggregator (query MIL, transformer z-context, 4 queries per finding), 5 seeds, on LASS's ~22 "
-                 f"slices, trained on 12,775 scans. Chosen on validation before any step-7 test scoring. Phase 2 (6.8k): "
+                 f"slices, trained on 12,775 scans. Chosen on validation before any step-7 test scoring. P2 · Full · ABMIL · 6.8k: "
                  f"{O[('test', P2)].auroc:.4f}.")
-m[1].metric("vs full slices + ABMIL (test)", f"{main_t.auroc:+.4f}", border=True,
+m[1].metric(f"vs {BASE_NAME} (test)", f"{main_t.auroc:+.4f}", border=True,
             help=f"95% CI {main_t.auroc_lo:+.4f} to {main_t.auroc_hi:+.4f}. The baseline reads every slice with the "
                  f"Phase-2 head on the same 12,775 scans (test AUROC {base_t.auroc:.4f}).")
-m[2].metric("AUPRC vs full slices + ABMIL (test)", f"{main_t.auprc:+.4f}", border=True,
+m[2].metric(f"AUPRC vs {BASE_NAME} (test)", f"{main_t.auprc:+.4f}", border=True,
             help=f"95% CI {main_t.auprc_lo:+.4f} to {main_t.auprc_hi:+.4f}. Macro AUPRC {prim_t.auprc:.4f} vs "
                  f"{base_t.auprc:.4f}.")
 m[3].metric("Encoder compute", f"{flops:.1f} %", border=True,
             help="Of reading every slice. The aggregation head costs 18 M FLOPs per scan, next to 2.6 T for the encoder "
                  "on LASS's slices.")
-m[4].metric("4-aggregator ensemble (test)", f"{G[('test', 'lass_ens')].auroc:.4f}", f"{ens_t.auroc:+.4f} vs primary",
+m[4].metric("4-head ensemble (test)", f"{G[('test', 'lass_ens')].auroc:.4f}", f"{ens_t.auroc:+.4f} vs primary",
             border=True, help=f"A separate, performance-oriented result: 4 aggregators x 5 seeds averaged. 95% CI of the "
                               f"gain over the primary {ens_t.auroc_lo:+.4f} to {ens_t.auroc_hi:+.4f}.")
 
+st.caption(names.LEGEND)
 st.info(D.get("step7_summary", ""), icon=":material/lightbulb:")
 
 tabs = st.tabs(["Main result (test)", "Full vs LASS, every aggregator", "Per finding", "Clinical use", "What we did",
@@ -213,11 +220,11 @@ with tabs[2]:
     c1, c3, c2 = st.columns([1, 1, 2])
     split = c1.segmented_control("Split", ["test", "val"], default="test", key="p5_pf_split") or "test"
     pmetric = c3.segmented_control("Metric", ["AUROC", "AUPRC"], default="AUROC", key="p5_pf_metric") or "AUROC"
-    names = {f"{short(G[('test', r.new)].label)} vs {short(G[('test', r.old)].label)}": ("grid", r.new, r.old)
+    pairs = {f"{short(G[('test', r.new)].label)} vs {short(G[('test', r.old)].label)}": ("grid", r.new, r.old)
              for r in gp[gp.split == "test"].itertuples()}
-    names.update({f"{SHORT[a]} vs {SHORT[b]}": ("old", f"{a} vs {b}", None) for a, b in [(P5, P2), (CTRL, P2)]})
-    choice = c2.selectbox("Comparison", list(names), index=0)
-    src, new, base = names[choice]
+    pairs.update({f"{SHORT[a]} vs {SHORT[b]}": ("old", f"{a} vs {b}", None) for a, b in [(P5, P2), (CTRL, P2)]})
+    choice = c2.selectbox("Comparison", list(pairs), index=0)
+    src, new, base = pairs[choice]
     if src == "grid":
         v = gf[(gf.split == split) & (gf.new == new) & (gf.old == base) & (gf.metric == pmetric.lower())].drop(
             columns=["old", "new"]).rename(columns={"old_value": "old", "new_value": "new"}).copy()
@@ -264,7 +271,7 @@ with tabs[3]:
                    "(configs/model/clinical.yaml) for every model. Try it on any scan in *Predict a scan*.")
         k = st.columns(5)
         h, c2 = cc.loc[PRIM if PRIM in cc.index else P5], cc.loc[CTRL]
-        k[0].metric("False alarms per scan", f"{h.report_fp_per_scan:.2f}", f"{h.report_fp_per_scan - c2.report_fp_per_scan:+.2f} vs full + ABMIL",
+        k[0].metric("False alarms per scan", f"{h.report_fp_per_scan:.2f}", f"{h.report_fp_per_scan - c2.report_fp_per_scan:+.2f} vs Full · ABMIL",
                     delta_color="inverse", help="Findings called present that the report does not mention.")
         k[1].metric("Normal scans flagged", f"{h.report_normal_flag_rate:.1%}",
                     f"{(h.report_normal_flag_rate - c2.report_normal_flag_rate) * 100:+.1f} pts", delta_color="inverse",
@@ -290,8 +297,8 @@ with tabs[3]:
         st.dataframe(pl.sort_values("auroc", ascending=False)[[c for c in cols if c in pl]].style.map(
             lambda v: f"color: {GREEN}; font-weight: 600" if v == "supported" else "", subset=[c for c in ("status_primary", "status_ensemble", "status_control") if c in pl]),
             hide_index=True, width="stretch",
-            column_config={"status_primary": "gate (LASS + QMIL ★)", "status_ensemble": "gate (LASS ensemble)",
-                           "status_control": "gate (full + ABMIL)",
+            column_config={"status_primary": "gate: P5 · LASS · QMIL ★", "status_ensemble": "gate: P5 · LASS · 4-head ens.",
+                           "status_control": "gate: P5 · Full · ABMIL",
                            **{c: st.column_config.NumberColumn(format="%.3f") for c in
                               ["auroc", "auprc", "report_sens", "report_spec", "report_ppv", "ruleout_sens",
                                "uncertain_rate", "ece"]},
@@ -308,10 +315,10 @@ with tabs[4]:
     with left:
         st.markdown("**Validation AUROC along the kept path**")
         path = pd.DataFrame([
-            dict(stage="Phase-3 LASS|(start)", auroc=O[("val", P3)].auroc, kind="start"),
+            dict(stage="P3 · LASS · ABMIL|(start)", auroc=O[("val", P3)].auroc, kind="start"),
             dict(stage="Step 1|4 heads on LASS slices", auroc=next(j for j in D["journey"] if j["step"] == "1")["val"], kind="kept"),
             dict(stage="Step 3|+5,000 patients (4 heads)", auroc=G[("val", "lass_ens")].auroc, kind="kept"),
-            dict(stage="Step 7 primary|LASS + QMIL, 5 seeds", auroc=G[("val", "lass_qmil")].auroc, kind="primary")])
+            dict(stage="Step 7|P5 · LASS · QMIL ★", auroc=G[("val", "lass_qmil")].auroc, kind="primary")])
         order = path["stage"].tolist()
         lo = round(float(path["auroc"].min()) - 0.006, 3)
         y = alt.Y("auroc:Q", title="Validation macro AUROC", scale=alt.Scale(domain=[lo, 0.841]))
@@ -322,8 +329,8 @@ with tabs[4]:
             tooltip=[alt.Tooltip("stage:N"), alt.Tooltip("auroc:Q", format=".4f")])
         text = alt.Chart(path).mark_text(dy=-8, fontWeight="bold", color="#334155").encode(
             x=x, y=y, text=alt.Text("auroc:Q", format=".4f"))
-        refs = pd.DataFrame([dict(y=O[("val", P2)].auroc, name="Phase 2 (6.8k)"),
-                             dict(y=G[("val", "full_abmil")].auroc, name="Full + ABMIL, 12.8k (baseline)")])
+        refs = pd.DataFrame([dict(y=O[("val", P2)].auroc, name="P2 · Full · ABMIL · 6.8k"),
+                             dict(y=G[("val", "full_abmil")].auroc, name="P5 · Full · ABMIL · 12.8k (baseline)")])
         rules = alt.Chart(refs).mark_rule(strokeDash=[6, 4], color=INK).encode(y="y:Q")
         labels = alt.Chart(refs).mark_text(align="left", dx=4, dy=-6, fontSize=11, color="#475569").encode(
             y="y:Q", x=alt.value(0), text="name:N")
@@ -336,8 +343,8 @@ with tabs[4]:
         st.markdown("**Each step: the question, the answer, the decision**")
         tone = {"kept": ("kept", GREEN), "rejected": ("rejected", RED), "failed": ("failed the gate", RED),
                 "tie": ("tie, not adopted", "#64748b"), "diagnosis": ("diagnosis", BLUE)}
-        base = {"1": "vs Phase-3 LASS", "1b": "vs Phase-3 LASS", "1c": "vs Phase-3 LASS", "2": "probe, grid vs CLS",
-                "3": "vs step 1", "7": "primary vs full + ABMIL"}
+        base = {"1": "vs P3 · LASS · ABMIL", "1b": "vs P3 · LASS · ABMIL", "1c": "vs P3 · LASS · ABMIL", "2": "probe, grid vs CLS",
+                "3": "vs step 1", "7": "P5 · LASS · QMIL ★ vs P5 · Full · ABMIL"}
         for j in D["journey"]:
             word, col = tone[j["verdict"]]
             with st.container(border=True):
@@ -352,11 +359,11 @@ with tabs[4]:
 with tabs[5]:
     def macro_table(rows, base_lo="lass_lo", base_hi="lass_hi"):
         return pd.DataFrame([{
-            "model": r["label"], "slices": r["mean_slices"], "val AUROC": r["val_auroc"],
-            "Δ vs Phase-3 LASS (95% CI)": ci(r["d_vs_lass"], r[base_lo], r[base_hi]),
-            "Δ vs Phase 2 (95% CI)": ci(r["d_vs_phase2"], r["p2_lo"], r["p2_hi"]),
+            "model": step_label(r), "slices": r["mean_slices"], "val AUROC": r["val_auroc"],
+            "Δ vs P3 · LASS · ABMIL (95% CI)": ci(r["d_vs_lass"], r[base_lo], r[base_hi]),
+            "Δ vs P2 · Full · ABMIL (95% CI)": ci(r["d_vs_phase2"], r["p2_lo"], r["p2_hi"]),
             "Δ weak-7 vs LASS (95% CI)": ci(r["weak7_vs_lass"], r["weak_lo"], r["weak_hi"])} for r in rows]).style.map(
-            colour_ci, subset=["Δ vs Phase-3 LASS (95% CI)", "Δ vs Phase 2 (95% CI)", "Δ weak-7 vs LASS (95% CI)"])
+            colour_ci, subset=["Δ vs P3 · LASS · ABMIL (95% CI)", "Δ vs P2 · Full · ABMIL (95% CI)", "Δ weak-7 vs LASS (95% CI)"])
 
     cfg = {"slices": st.column_config.NumberColumn(format="%.1f"), "val AUROC": st.column_config.NumberColumn(format="%.4f")}
     with st.expander("**Step 7 · one primary method, every aggregator against full slices**", expanded=True):

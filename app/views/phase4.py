@@ -9,7 +9,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from app import ui
+from app import names, ui
 
 ui.page_header("Phase 4 · error analysis", "Why do seven findings stay weak, and what fixes them? Every decision was "
                                           "made on validation; test was scored once, for models named in advance. "
@@ -166,19 +166,20 @@ with tabs[2]:
     for step, lab, e, col in rows:
         v, t = FV.get(e), FT.get(e)
         if v and metric == "AUROC":
-            single.append({"step": step, "fix": lab, "val AUROC": v["macro_auroc"],
+            single.append({"step": step, "model": names.model_name(e, False, 6826), "fix": lab, "val AUROC": v["macro_auroc"],
                            "Δ val (95% CI)": ci(v["d_auroc"], v["auroc_lo"], v["auroc_hi"]),
                            "Δ weak 7 (val)": v["d_auroc_weak7"],
                            "test AUROC": t["macro_auroc"] if t else None,
                            "Δ test (95% CI)": ci(t["d_auroc"], t["auroc_lo"], t["auroc_hi"]) if t else "not scored"})
         elif v:
             av, at = AP.get(("val", e)), AP.get(("test", e))
-            single.append({"step": step, "fix": lab, "val AUPRC": av["auprc"],
+            single.append({"step": step, "model": names.model_name(e, False, 6826), "fix": lab, "val AUPRC": av["auprc"],
                            "Δ val (95% CI)": ci(av["d"], av["lo"], av["hi"]),
                            "Δ weak 7 (val)": av["d_weak7"],
                            "test AUPRC": at["auprc"] if at else None,
                            "Δ test (95% CI)": ci(at["d"], at["lo"], at["hi"]) if at else "not scored"})
     st.markdown(f"**Single fixes** (vs Phase 2, 5 seeds each; macro {metric})")
+    st.caption(names.LEGEND)
     st.dataframe(pd.DataFrame(single).style.map(colour_ci, subset=["Δ val (95% CI)", "Δ test (95% CI)"]),
                  hide_index=True, width="stretch",
                  column_config={"val AUROC": st.column_config.NumberColumn(format="%.4f"),
@@ -189,11 +190,11 @@ with tabs[2]:
     st.caption("4a: a new aggregator (learnable queries per finding, context along z). 4b: each slice described by "
                "CLS + mean + max of its patch tokens. No single fix beats Phase 2; their validation gains on "
                "bronchiectasis and atelectasis did not replicate on test.")
-    ens = [("Phase 2, 10 seeds (seed control)", "P2 10 seeds  vs  P2 5 seeds"),
-           ("Phase 2 + 4a", "P2 + p4_qmil_tf_q4  vs  P2 10 seeds"),
-           ("Phase 2 + 4b query MIL", "P2 + p4_cmm_qmil_tf_q4  vs  P2 10 seeds"),
-           ("Phase 2 + 4a + 4b query MIL", "P2 + p4_qmil_tf_q4 + p4_cmm_qmil_tf_q4  vs  P2 10 seeds"),
-           ("★ Phase 2 + 4a + both 4b (kept)", E4)]
+    ens = [("P2 · Full · ABMIL · 6.8k, 10 seeds (seed control)", "P2 10 seeds  vs  P2 5 seeds"),
+           ("P4 · Full · ABMIL + QMIL · 6.8k", "P2 + p4_qmil_tf_q4  vs  P2 10 seeds"),
+           ("P4 · Full · ABMIL + CMM-QMIL · 6.8k", "P2 + p4_cmm_qmil_tf_q4  vs  P2 10 seeds"),
+           ("P4 · Full · ABMIL + QMIL + CMM-QMIL · 6.8k", "P2 + p4_qmil_tf_q4 + p4_cmm_qmil_tf_q4  vs  P2 10 seeds"),
+           ("P4 · Full · 4-head ensemble · 6.8k (kept)", E4)]
     st.markdown("**Aggregator ensembles** (vs a seed-matched 10-seed Phase 2)")
     st.dataframe(pd.DataFrame([{
         "ensemble": lab, "Δ val (95% CI)": ci(CV[t]["d"], CV[t]["lo"], CV[t]["hi"]), "test AUROC": CT[t]["auroc"],

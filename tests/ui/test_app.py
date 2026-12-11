@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from app import charts  # noqa: E402
-from app.catalog import pretty_name  # noqa: E402
+from app import names  # noqa: E402
 from app.scan import outcome, radiological, readable, window  # noqa: E402
 
 BEST = REPO / "outputs/experiments/abmil_perlabel_mixed_dale2s_lora_dale2s_kernel_v2/0b5dffaa"
@@ -23,11 +23,23 @@ def _repo_cwd(monkeypatch):
     monkeypatch.chdir(REPO)  # outputs and data paths are relative to the repo root
 
 
-def test_model_names_are_readable():
-    assert pretty_name("abmil_perlabel_mixed_dale2s_lora_dale2s_kernel_v2") == "ABMIL per-label mixed kernels LoRA v2"
-    assert pretty_name("meanpool_dale2s") == "Mean-pool"
-    assert pretty_name("abmil_perlabel_dale2s_448") == "ABMIL per-label 448 px"
-    assert pretty_name("something_new") == "something new"
+def test_model_names_follow_one_convention():
+    # phase · slices · aggregator · training scans [· what else differs] [★]
+    assert names.model_name("p5x_qmil_tf_q4", True, 12775) == "P5 · LASS · QMIL · 12.8k ★"
+    assert names.model_name("p5x_p2", False, 12775) == "P5 · Full · ABMIL · 12.8k"
+    assert names.model_name("abmil_perlabel_mixed_dale2s_lora_dale2s_kernel_v2", False, 6826, "loss=BCE") == \
+        "P2 · Full · ABMIL · 6.8k"
+    assert names.model_name("abmil_perlabel_mixed_dale2s_lora_dale2s_kernel_v2", False, 6826, "loss=ASL") == \
+        "P2 · Full · ABMIL · 6.8k · ASL loss"
+    assert names.model_name("meanpool_dale2s", False, 5827) == "P1 · Full · Mean-pool · 5.8k · frozen encoder, sharp only"
+    assert names.model_name("p7_something_new", False, 100) == "P7 · Full · p7_something_new · 0.1k"
+    assert names.parts("P5 · LASS · QMIL · 12.8k ★") == {"phase": "P5", "slices": "LASS", "aggregator": "QMIL"}
+    # labels written by the Phase-5 scripts map onto the same names, pairs included
+    assert names.display("LASS + Query MIL (CLS) ★ primary") == "P5 · LASS · QMIL · 12.8k ★"
+    assert names.display("Full slices + ABMIL (CLS+mean+max)") == "P5 · Full · CMM-ABMIL · 12.8k"
+    assert names.display("Phase-5 LASS (12.8k, 4-head ensemble) vs Phase 2 (6.8k train, all slices)") == \
+        "P5 · LASS · 4-head ensemble · 12.8k vs P2 · Full · ABMIL · 6.8k"
+    assert names.display("something else") == "something else"
     assert readable("pulmonary_fibrotic_sequela") == "Pulmonary fibrotic sequela"
 
 
@@ -103,6 +115,20 @@ def test_models_are_listed_best_first_with_unique_names():
     # training data (Phase 5) may rank above it
     ref = next(m for m in models if m.hash8 == "0b5dffaa")
     assert round(ref.ensemble_auroc, 4) == 0.8289
+    assert ref.label == "P2 · Full · ABMIL · 6.8k" and not ref.lass
+
+
+@needs_models
+def test_the_app_lists_the_lass_models_next_to_the_full_slice_ones():
+    from app import ui
+
+    by_label = {m.label: m for m in ui.models()}
+    for label, auroc in [("P5 · LASS · QMIL · 12.8k ★", 0.8314), ("P5 · Full · QMIL · 12.8k", 0.8348),
+                         ("P5 · Full · ABMIL · 12.8k", 0.8317), ("P3 · LASS · ABMIL · 6.8k", 0.8256)]:
+        m = by_label[label]
+        assert round(m.ensemble_auroc, 4) == auroc and m.lass == ("LASS" in label)
+    # the Phase-3 search runs stay on the Slice selection page; only the named LASS models are listed
+    assert not any(m.name.startswith("p3_") and m.name not in names.LASS_RUNS for m in by_label.values())
 
 
 @needs_models
