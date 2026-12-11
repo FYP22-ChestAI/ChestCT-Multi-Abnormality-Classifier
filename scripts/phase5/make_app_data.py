@@ -41,9 +41,9 @@ NAMES = {
 
 
 # Step 7 in one sentence (written after the one-time test scoring; the numbers are in outputs/phase5/step7/grid.md).
-STEP7_ANSWER = ("LASS + query MIL (one aggregator, 5 seeds) ties reading every slice with the Phase-2 head on the same data, "
+STEP7_ANSWER = ("P5 · LASS · QMIL ★ (one aggregator, 5 seeds) ties reading every slice with the Phase-2 head on the same data, "
                 "at a tenth of the encoder compute. At the same aggregator, LASS costs about 0.002 to 0.003 test AUROC, "
-                "for every aggregator; the stronger head buys it back. The 4-aggregator ensemble adds +0.002, but it adds "
+                "for every aggregator; the stronger head buys it back. The 4-head ensemble adds +0.002, but it adds "
                 "more to full slices, so the earlier tie of the LASS ensemble was the ensemble, not LASS.")
 
 
@@ -55,15 +55,15 @@ def texts(D: dict) -> None:
     fe, le = P[("full_ens", "full_abmil")], P[("lass_ens", "full_ens")]
     cost = [P[(f"lass_{a}", f"full_{a}")]["auroc"] for a in ("abmil", "qmil", "cmm_abmil", "cmm_qmil")]
     D["step7_summary"] = (
-        f"**In short.** The method is **LASS + query MIL** (one aggregator, 5 seeds), chosen on validation. On test it "
+        f"**In short.** The method is **P5 · LASS · QMIL ★** (LASS + query MIL: one aggregator, 5 seeds), chosen on validation. On test it "
         f"scores {M['lass_qmil']['auroc']:.4f} AUROC and **ties reading every slice** with the Phase-2 head on the same "
         f"12,775 scans ({m['auroc']:+.4f}, 95% CI {m['auroc_lo']:+.4f} to {m['auroc_hi']:+.4f}; AUPRC {m['auprc']:+.4f}, a tie), "
         f"at **a tenth of the encoder compute**. At the *same* aggregator, LASS costs {min(cost):+.4f} to {max(cost):+.4f} "
-        f"test AUROC for every aggregator; the stronger head buys that back. The 4-aggregator ensemble is a separate "
+        f"test AUROC for every aggregator; the stronger head buys that back. The 4-head ensemble is a separate "
         f"result: +{en['auroc']:.4f} AUROC and +{en['auprc']:.4f} AUPRC over the primary, but full slices gain even more "
         f"from it, so it is not evidence for LASS. The 5,000 extra training patients helped every model.")
     D["step7_bullets"] = (
-        f"- **Main result.** LASS + query MIL vs full slices + ABMIL (the Phase-2 recipe), same data: "
+        f"- **Main result.** P5 · LASS · QMIL ★ vs P5 · Full · ABMIL (the Phase-2 recipe on every slice), same data: "
         f"{m['auroc']:+.4f} AUROC ({m['auroc_lo']:+.4f} to {m['auroc_hi']:+.4f}), {m['auprc']:+.4f} AUPRC "
         f"({m['auprc_lo']:+.4f} to {m['auprc_hi']:+.4f}). Accuracy is matched; the encoder reads ~22 of ~230 slices.\n"
         f"- **What LASS costs at equal aggregator.** Against its own full-slice twin the primary is {tw['auroc']:+.4f} "
@@ -72,7 +72,7 @@ def texts(D: dict) -> None:
         f"- **Ensemble benefit is a separate contribution.** Averaging 4 aggregators adds +{fe['auroc']:.4f} on full slices "
         f"and +{en['auroc']:.4f} on LASS. The LASS ensemble is {le['auroc']:+.4f} behind the full-slice ensemble, the same "
         f"selection cost as for single heads.\n"
-        f"- **Honest claim.** One well-defined method (LASS + query MIL, 5 seeds) matches the full-slice baseline at "
+        f"- **Honest claim.** One well-defined method (P5 · LASS · QMIL ★, 5 seeds) matches the full-slice baseline at "
         f"10% of the encoder compute. LASS does not beat reading every slice with the same head.")
     D["step7_grid_note"] = (
         "Every row pairs two models that differ **only** in which slices they read: same aggregator, same 5 seeds, same "
@@ -89,13 +89,13 @@ def texts(D: dict) -> None:
     D["step7_plan_note"] = (
         "**Why.** The step-3 model averaged 4 different aggregators (20 networks), which mixes two effects: slice "
         "selection and ensembling. Step 7 fixes **one primary method**, reports **each aggregator separately**, pairs every "
-        "LASS model with a **full-slice twin** that differs only in the slices it reads, and reports the 4-aggregator "
+        "LASS model with a **full-slice twin** that differs only in the slices it reads, and reports the 4-head "
         "ensemble as a **separate** result against a full-slice ensemble of the same four.\n\n"
         "**Primary rule (written before the runs).** The LASS single aggregator with the best validation AUROC; within "
         "0.001, the cheaper one. Query MIL on CLS (0.8364) beat the CLS+mean+max version (0.8358, 3x the slice vector), so "
         "it is the primary. No test number was used.\n\n"
         "**Expectations, also written before.** Twins 0.003 to 0.005 above LASS (observed 0.002 to 0.003); the full-slice "
-        "ensemble 0.002 to 0.004 above full + ABMIL (observed +0.005); the primary within 0.003 of full + ABMIL (observed "
+        "ensemble 0.002 to 0.004 above P5 · Full · ABMIL (observed +0.005); the primary within 0.003 of P5 · Full · ABMIL (observed "
         "-0.0002). See the *Full vs LASS* tab for every number.")
 
 

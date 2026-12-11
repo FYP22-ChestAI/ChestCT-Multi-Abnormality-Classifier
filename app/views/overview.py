@@ -4,7 +4,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from app import charts, ui
+from app import charts, names, ui
 from app.phase3 import MILESTONES
 
 st.markdown("# ChestAI")
@@ -51,7 +51,7 @@ if data is not None:
 left, right = st.columns([2, 3], gap="large")
 with left:
     with st.container(border=True):
-        st.markdown("**Best model on the test set (all slices)**")
+        st.markdown("**Best single model on the test set**")
         st.markdown(f"### {best.label}")
         a, b = st.columns(2)
         a.metric("Macro AUROC", f"{best.score:.4f}" if best.score is not None else "–",
@@ -66,12 +66,13 @@ with left:
             b.metric("Findings passing the clinical gate",
                      f"{int(c['labels_supported'])} of {len(data[1]) if data is not None else 18}",
                      help="Every rule of the per-finding clinical gate met (see Evaluation criteria).")
-        st.caption(f"`{best.name}` · config `{best.hash8}` · {len(best.seeds)} seeds")
+        st.caption(f"{'Reads every slice' if not best.lass else 'Reads the LASS slices'} · {len(best.seeds)} seeds · "
+                   f"experiment `{best.name}`, config `{best.hash8}`")
 
     if p3 is not None:
         pick = p3.row(p3.pick)
         with st.container(border=True):
-            st.markdown("**Phase 3: LASS slice selection (carried forward)**")
+            st.markdown("**Phase 3: LASS slice selection**")
             a, b, c = st.columns(3)
             a.metric("Encoder compute", f"{pick['flops']:.1f} %", help="Of Phase 2, which encodes every slice.")
             b.metric("Slices encoded", f"{pick['slices']:.1f}", help="Per scan on average, of ~226.")
@@ -102,7 +103,7 @@ with left:
                      help=f"Test, 95% CI {vb['auroc_lo']:+.4f} to {vb['auroc_hi']:+.4f}, against reading every slice "
                           f"with the Phase-2 head on the same 12,775 scans. AUPRC {vb['auprc']:+.4f} "
                           f"({vb['auprc_lo']:+.4f} to {vb['auprc_hi']:+.4f}).")
-            c.metric("4-aggregator ensemble", f"{p5g['lass_ens']['auroc']:.4f}", f"{ve['auroc']:+.4f}",
+            c.metric("4-head ensemble", f"{p5g['lass_ens']['auroc']:.4f}", f"{ve['auroc']:+.4f}",
                      help=f"A separate, performance-oriented result (20 networks). Test, 95% CI of the gain over the "
                           f"primary {ve['auroc_lo']:+.4f} to {ve['auroc_hi']:+.4f}.")
             st.caption(f"Same LASS selection as Phase 3, so {pick['flops'] if p3 is not None else 10:.1f} % of the encoder "
@@ -135,13 +136,13 @@ with right:
              for phase, what, h in MILESTONES if h in by_hash and by_hash[h].score is not None]
     if p3 is not None:
         pick = p3.row(p3.pick)
-        steps.append({"step": "Phase 3|LASS (ours)", "phase": "Phase 3", "auroc": float(pick["auroc"]),
+        steps.append({"step": "Phase 3|LASS · ABMIL", "phase": "Phase 3", "auroc": float(pick["auroc"]),
                       "compute": f"{pick['flops']:.1f} % compute"})
     if p4k is not None:
-        steps.append({"step": "Phase 4|aggregator ensemble", "phase": "Phase 4", "auroc": float(p4k["auroc"]),
+        steps.append({"step": "Phase 4|Full · 4-head ensemble", "phase": "Phase 4", "auroc": float(p4k["auroc"]),
                       "compute": "100 % compute, 4 heads"})
     if "lass_qmil" in p5g:
-        steps.append({"step": "Phase 5|LASS + QMIL (primary)", "phase": "Phase 5", "auroc": float(p5g["lass_qmil"]["auroc"]),
+        steps.append({"step": "Phase 5|LASS · QMIL ★", "phase": "Phase 5", "auroc": float(p5g["lass_qmil"]["auroc"]),
                       "compute": f"{pick['flops'] if p3 is not None else 10:.1f} % compute"})
     elif P5M in p5t:
         steps.append({"step": "Phase 5|LASS + 4 heads + data", "phase": "Phase 5", "auroc": float(p5t[P5M]["auroc"]),
@@ -157,6 +158,7 @@ with right:
     if tested:
         frame = pd.DataFrame([{"model": mm.label, "mean": mm.score, "std": float("nan"), "seeds": len(mm.seeds)}
                               for mm in tested])
-        st.markdown("**Test macro AUROC by model (all slices)**")
+        st.markdown("**Test macro AUROC by model**")
         st.altair_chart(charts.metric_bars(frame, "macro_auroc", "Macro AUROC (test, seed ensemble)"),
                         width="stretch")
+        st.caption(names.LEGEND)

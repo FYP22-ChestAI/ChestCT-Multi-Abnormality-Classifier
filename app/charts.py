@@ -155,7 +155,7 @@ def _family_scale(families: dict) -> alt.Scale:
 
 def selection_tradeoff(view: pd.DataFrame, value: str, families: dict, target: float, max_compute: float) -> alt.LayerChart:
     """Every configuration: compute (% of Phase 2) against its change vs Phase 2 (``value``), coloured by family.
-    Green band = within the target; dashed line = Phase 2; the configuration carried forward is a star."""
+    Green band = within the target; dashed line = Phase 2; the chosen LASS configuration is a diamond."""
     lo = min(float(view[value].min()), target) - 0.002
     y = alt.Y(f"{value}:Q", title="Change vs Phase 2 (0 = no loss)", scale=alt.Scale(domain=[lo, 0.004], clamp=True))
     x = alt.X("compute:Q", title="Encoder compute per scan (% of Phase 2, selection included)",

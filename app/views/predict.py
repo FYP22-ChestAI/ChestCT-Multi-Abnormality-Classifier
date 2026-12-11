@@ -7,7 +7,7 @@ import random
 import streamlit as st
 from PIL import Image
 
-from app import charts, ui
+from app import charts, names, ui
 from app.scan import STATES, WINDOWS, overlay, radiological, readable, window
 
 ENSEMBLE = "All seeds (ensemble)"
@@ -19,7 +19,8 @@ ui.page_header("Predict a scan", "Choose a model and a CT scan from the validati
 # a model needs its seed ensemble's calibration and thresholds (<config>/ensemble) for the clinical states; the
 # Phase-4 analysis runs have none and are shown on the Phase 4 page instead
 models = [m for m in ui.models() if m.can_predict and (m.ensemble_dir.is_dir() or len(m.seeds) == 1)]
-models = ui.phase5_models() + models  # the Phase-5 LASS models first: the primary, then the 4-aggregator ensemble
+p5 = ui.phase5_models()  # the Phase-5 LASS models first: the primary, then the 4-head ensemble
+models = p5 + [m for m in models if m.label not in {x.label for x in p5}]
 if not models:
     st.info("No model can predict on this machine: it needs the model's checkpoints and slice embeddings "
             "(data/embeddings/).")
@@ -29,10 +30,9 @@ by_label = {m.label: m for m in models}
 # ------------------------------------------------------------------ choose the model and the scan
 with st.container(border=True):
     c1, c2, c3 = st.columns([3, 1.3, 1.2])
-    model = by_label[c1.selectbox("Model", list(by_label), help="★ = the Phase-5 LASS primary model (one aggregator, "
-                                  "query MIL, 5 seeds; reads about 22 of ~230 slices). Next is the Phase-5 4-aggregator "
-                                  "ensemble (20 runs, slightly more accurate). The others are sorted by test macro AUROC, best first. "
-                                  "Models whose slice embeddings are not on this machine are not listed.")]
+    model = by_label[c1.selectbox("Model", list(by_label), help=names.LEGEND + " First the Phase-5 primary, then the "
+                                  "Phase-5 4-head ensemble (20 networks, slightly more accurate); the others by test macro "
+                                  "AUROC, best first. Models whose slice embeddings are not on this machine are not listed.")]
     fixed = getattr(model, "fixed_ensemble", False)
     seeds = c2.selectbox("Seeds", [ENSEMBLE] if fixed else
                          [ENSEMBLE] + [f"Seed {d.name.removeprefix('seed')}" for d in model.seeds],

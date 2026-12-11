@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from app import ui
+from app import names, ui
 from app.phase3 import PHASE1_BASELINE, targets_table
 from app.scan import readable
 
@@ -47,6 +47,7 @@ with tab_finding:
                                  "not supported": int(ens.loc[m.config_hash, "labels_not_supported"])}
                                 for m in gated if m.config_hash in ens.index])
         model = {m.label: m for m in gated}[st.selectbox("Model", [m.label for m in gated], key="gate_model")]
+        st.caption(names.LEGEND)
         gate = ui.clinical_gate(model)
         counts = gate["status"].value_counts()
         c = st.columns(3)

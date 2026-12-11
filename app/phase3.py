@@ -31,8 +31,8 @@ FAMILIES = {
 TARGET_AUROC, TARGET_AUPRC, TARGET_WORST, TARGET_COMPUTE = -0.005, -0.005, -0.010, 10.0
 
 # the main models of each phase, for the progress chart (test macro AUROC of the 5-seed ensemble)
-MILESTONES = [("Phase 1", "frozen encoder", "da82a90e"), ("Phase 1", "+ soft-kernel data", "0d347165"),
-              ("Phase 2", "LoRA v1", "e996888e"), ("Phase 2", "LoRA v2", "0b5dffaa")]
+MILESTONES = [("Phase 1", "Full · frozen encoder", "da82a90e"), ("Phase 1", "Full · + soft-kernel scans", "0d347165"),
+              ("Phase 2", "Full · LoRA v1", "e996888e"), ("Phase 2", "Full · LoRA v2", "0b5dffaa")]
 PHASE1_BASELINE, PHASE2_MODEL = "da82a90e", "0b5dffaa"
 
 
@@ -77,7 +77,7 @@ _TARGET_NAMES = {
 def targets_table(p3: Phase3, configs: dict[str, str] | None = None) -> pd.DataFrame:
     """The Phase-3 targets side by side for some configurations (name -> tag): one row per target with the
     required value and, per configuration, its value and ✓ / ✗; the last row counts the targets met."""
-    configs = configs or {"LASS carried forward": p3.pick, "Uniform, 16 slices": "uniform_k16"}
+    configs = configs or {"Phase-3 LASS": p3.pick, "Uniform, 16 slices": "uniform_k16"}
     frames = {name: p3.targets(tag) for name, tag in configs.items()}
     frames = {name: f for name, f in frames.items() if not f.empty}
     if not frames:
@@ -110,7 +110,7 @@ def load(path: Path) -> Phase3:
     rows["carried_forward"] = rows.index == d.get("pick")
     per_label = {}
     if d.get("per_label_pick"):
-        per_label["LASS carried forward"] = d["per_label_pick"]
+        per_label["Phase-3 LASS"] = d["per_label_pick"]
     if d.get("per_label_uniform16"):
         per_label["Uniform, 16 slices"] = d["per_label_uniform16"]
     return Phase3(path=Path(path), rows=rows, ref={"val": d.get("ref_val", {}), "test": d.get("ref_test", {})},

@@ -8,14 +8,19 @@ import pandas as pd
 import streamlit as st
 import yaml
 
+from app import names
 from app.catalog import ROOT, Model, ensemble_reports, list_models
 from app.charts import STATE_COLOURS
 from ct_model.training.results import Results, load_results
 
 
-def _stamp(root: Path) -> float:
+# the LASS models live with the slice-selection runs; only those named in app/names.py are listed (not the Phase-3 search)
+LASS_ROOT = Path("outputs/selection/runs")
+
+
+def _stamp(*roots: Path) -> float:
     """Changes whenever a run finishes or is evaluated, so the cached results refresh by themselves."""
-    files = list(root.glob("*.csv")) + list(root.glob("*/*/ensemble/clinical/*/scorecard.json"))
+    files = [p for root in roots for p in list(root.glob("*.csv")) + list(root.glob("*/*/ensemble/clinical/*/scorecard.json"))]
     return max((p.stat().st_mtime for p in files), default=0.0)
 
 
@@ -25,21 +30,35 @@ CONTROL_RUNS = {"p4_p2_more_seeds"}
 
 
 @st.cache_data(show_spinner="Reading results…")
-def _results(root: str, stamp: float) -> Results:
+def _results(root: str, stamp: float, lass_root: str | None = None) -> Results:
+    """The experiments under ``root`` plus the listed LASS models under ``lass_root``, as one set of tables."""
     import dataclasses
 
     res = load_results(root)
+    lass = load_results(lass_root) if lass_root and Path(lass_root).is_dir() else None
+    if lass is not None:
+        keep = set(lass.runs.loc[lass.runs["name"].isin(names.LASS_RUNS), "config_hash"])
     for f in dataclasses.fields(res):
         frame = getattr(res, f.name)
-        if isinstance(frame, pd.DataFrame) and "name" in frame.columns:
-            setattr(res, f.name, frame[~frame["name"].isin(CONTROL_RUNS)].reset_index(drop=True))
+        if not isinstance(frame, pd.DataFrame):
+            continue
+        if lass is not None:
+            extra = getattr(lass, f.name)
+            if isinstance(extra, pd.DataFrame) and not extra.empty:
+                extra = extra[extra["config_hash"].isin(keep)] if "config_hash" in extra else \
+                    extra[extra.index.isin(keep)]
+                frame = pd.concat([frame, extra]) if not frame.empty else extra
+                frame = frame.reset_index(drop=True) if "config_hash" in frame else frame
+        if "name" in frame.columns:
+            frame = frame[~frame["name"].isin(CONTROL_RUNS)].reset_index(drop=True)
+        setattr(res, f.name, frame)
     return res
 
 
 def results() -> Results | None:
     """Every finished experiment, or None (with a message) when there is nothing to show."""
     try:
-        return _results(str(ROOT), _stamp(ROOT))
+        return _results(str(ROOT), _stamp(ROOT, LASS_ROOT), str(LASS_ROOT))
     except FileNotFoundError as exc:
         st.info(f"No trained models found yet. {exc}")
         return None
@@ -155,8 +174,8 @@ class Phase5Model:
 
 
 PHASE5_MODELS = {  # model folder -> how it is listed (the primary first)
-    "outputs/phase5/model_primary": ("★ Phase-5 LASS model: primary (query MIL, 5 seeds, LASS slices)", "phase5-primary"),
-    "outputs/phase5/model": ("Phase-5 LASS 4-aggregator ensemble (4 heads x 5 seeds, LASS slices)", "phase5-ensemble"),
+    "outputs/phase5/model_primary": ("P5 · LASS · QMIL · 12.8k ★", "phase5-primary"),
+    "outputs/phase5/model": ("P5 · LASS · 4-head ensemble · 12.8k", "phase5-ensemble"),
 }
 
 
