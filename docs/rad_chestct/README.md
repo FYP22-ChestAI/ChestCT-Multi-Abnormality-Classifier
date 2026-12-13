@@ -20,8 +20,8 @@ Branch B (NHRD) is pending: the scans have not been received yet. It will start 
 |---|---|---|
 | A1 | Access, inventory, download workflow, compliance | **done**, see [a1_inventory.md](a1_inventory.md); the list of authorised users is still to be confirmed |
 | A2 | Dataset profile and preprocessing compatibility | **done**, see [a2_profile.md](a2_profile.md); pipeline unchanged, `rad_npz` loader added |
-| A3 | CT-RATE vs RAD-ChestCT domain gap | next (soft kernels are the lead suspect) |
-| A4 | Label mapping (18 CT-RATE labels to RAD labels) | to do |
+| A3 | CT-RATE vs RAD-ChestCT domain gap | **done**, see [a3_domain_gap.md](a3_domain_gap.md); RAD matches CT-RATE *soft*-kernel texture, anatomy comparable |
+| A4 | Label mapping (18 CT-RATE labels to RAD labels) | next |
 | A5 | Zero-shot evaluation: Full vs LASS, both with QMIL | to do |
 | A6 | Adaptation (head / QMIL / LoRA) and data efficiency | to do |
 | A7 | Conclusions | to do |
@@ -31,6 +31,6 @@ Branch B (NHRD) is pending: the scans have not been received yet. It will start 
 1. **A5.1** Stream the test volumes through preprocessing and build the cache.
 2. **A5.2** Encode them and run full-slice QMIL plus LASS QMIL (5 seeds each).
 3. **A5.3** Pick thresholds on RAD validation, never on test.
-4. **A5.4** Compute metrics, CIs and paired tests per label and macro.
+4. **A5.4** Compute metrics, CIs and paired tests per label and macro, with the CT-RATE test sharp/soft reference.
 5. **A5.5** Measure compute: slices, FLOPs, timing.
 6. **A5.6** Write the report.
