@@ -48,12 +48,13 @@ The comparison uses 10 RAD samples against 60 random CT-RATE cache volumes. Valu
 | Lung share | 0.20 | 0.17 | |
 | Body HU p50 | 1 | −26 | |
 | Body HU p95 | 210 | 178 | |
-| Body HU p99 | 678 | 510 | RAD is all non-contrast |
+| Body HU p99 | 678 | 510 | both non-contrast; likely sharp-kernel overshoot at bone in CT-RATE (checked in A3) |
 | Lung sharpness (mean \|Laplacian\|) | 207 | 136 | **RAD is smoother** (CT-RATE 10–90%: 133–250) |
 
 ## 4. Whole-dataset metadata (3,630 scans)
 
-- **Protocol:** all non-contrast chest CT (3D-MIP protocol). CT-RATE mixes non-contrast and contrast scans.
+- **Protocol:** all non-contrast chest CT (3D-MIP protocol).
+- **CT-RATE is non-contrast too.** Its metadata has no contrast field, so this was measured from the scans: the soft-tissue p75 in the heart region is about 60 HU in 300 CT-RATE cache volumes. Only 1% of train scans and 0% of test-pool scans are above 120 HU, against about 45 HU in RAD. Contrast is therefore not a domain difference.
 - **Reconstruction kernel:** about 95% soft/standard (GE STANDARD 2,114 scans, Siemens B31f 1,334 scans). Only a few are sharp (BONE 29, B70f/B80f 5).
   - Our CT-RATE training ingest preferred the **sharp** reconstruction of each train scan, plus a 1,000-scan soft set.
   - This kernel difference is the most likely main domain gap. Phase A3 will quantify it, and the Phase-1 kernel-gap finding points the same way.
