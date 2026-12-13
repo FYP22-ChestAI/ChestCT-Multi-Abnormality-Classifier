@@ -27,6 +27,7 @@ import os
 import shutil
 import sys
 import urllib.request
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 RECORD = "6406114"
@@ -124,19 +125,39 @@ def fetch(args: argparse.Namespace) -> None:
     todo = [r for r in rows if wanted(r) and r["status"] != "verified"]
     if args.limit:
         todo = todo[: args.limit]
-    print(f"{len(todo)} files to fetch ({sum(int(r['size']) for r in todo) / 1e9:.1f} GB)")
-    for i, r in enumerate(todo, 1):
-        free = shutil.disk_usage(ROOT).free / 1e9
-        if free - int(r["size"]) / 1e9 < args.min_free_gb:
-            print(f"stop: {free:.1f} GB free, floor is {args.min_free_gb} GB")
-            break
+    print(f"{len(todo)} files to fetch ({sum(int(r['size']) for r in todo) / 1e9:.1f} GB), "
+          f"{args.workers} parallel", flush=True)
+
+    # Zenodo serves ~0.4 MB/s per connection, so several downloads run at once.
+    # The free-disk check counts the bytes of downloads still in flight.
+    def run(r: dict) -> dict:
         try:
             r["status"] = fetch_one(r)
         except Exception as exc:  # network errors: mark and move on, a rerun retries
             r["status"] = "failed"
-            print(f"  {r['key']}: {type(exc).__name__}: {exc}", file=sys.stderr)
-        print(f"[{i}/{len(todo)}] {r['key']} {r['status']}")
-        write_manifest(rows)
+            print(f"  {r['key']}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return r
+
+    done, pending, queue = 0, {}, list(todo)
+    with ThreadPoolExecutor(args.workers) as pool:
+        while queue or pending:
+            while queue and len(pending) < args.workers:
+                r = queue[0]
+                in_flight = sum(int(p["size"]) for p in pending.values()) / 1e9
+                free = shutil.disk_usage(ROOT).free / 1e9 - in_flight
+                if free - int(r["size"]) / 1e9 < args.min_free_gb:
+                    print(f"stop: {free:.1f} GB free, floor is {args.min_free_gb} GB", flush=True)
+                    queue.clear()
+                    break
+                pending[pool.submit(run, queue.pop(0))] = r
+            if not pending:
+                break
+            finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for fut in finished:
+                r = pending.pop(fut)
+                done += 1
+                print(f"[{done}/{len(todo)}] {r['key']} {r['status']}", flush=True)
+            write_manifest(rows)
 
 
 def main() -> None:
@@ -150,6 +171,7 @@ def main() -> None:
     f.add_argument("--keys-file", help="text file with one file name per line")
     f.add_argument("--limit", type=int, default=0)
     f.add_argument("--min-free-gb", type=float, default=15.0)
+    f.add_argument("--workers", type=int, default=8, help="parallel downloads")
     args = p.parse_args()
     if args.cmd == "inventory":
         inventory()

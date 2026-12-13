@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .dicom_loader import NIFTI_SUFFIXES, _series_uid_of, list_dicom_files, load_dicom_series
 from .loader import load_nifti_volume
+from .rad_npz_loader import load_rad_npz_volume
 from .types import Volume
 
 
@@ -21,6 +22,8 @@ def detect_format(scan_path: str | Path) -> str:
         return "dicom"
     if p.name.lower().endswith(NIFTI_SUFFIXES):
         return "nifti"
+    if p.name.lower().endswith(".npz"):
+        return "rad_npz"
     raise ValueError(f"cannot tell the scan format of {p} (expected a NIfTI file or a DICOM folder)")
 
 
@@ -32,7 +35,9 @@ def load_volume(
         return load_nifti_volume(scan_path, volume_id=volume_id)
     if fmt == "dicom":
         return load_dicom_series(scan_path, volume_id=volume_id, series_uid=series_uid)
-    raise ValueError(f"unknown scan format {fmt!r} (expected 'nifti' or 'dicom')")
+    if fmt == "rad_npz":
+        return load_rad_npz_volume(scan_path, volume_id=volume_id)
+    raise ValueError(f"unknown scan format {fmt!r} (expected 'nifti', 'dicom' or 'rad_npz')")
 
 
 def source_signature(scan_path: str | Path, fmt: str | None = None, series_uid: str | None = None) -> str:
