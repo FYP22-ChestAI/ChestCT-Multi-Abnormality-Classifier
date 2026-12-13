@@ -1,0 +1,130 @@
+# CT-RATE (18 model outputs) -> RAD-ChestCT (84 abnormalities x 52 locations) label mapping.
+# Version 1, fixed 13 Dec 2026 from definitions and train/valid label structure, BEFORE any model
+# was run on RAD-ChestCT. Rationale: docs/rad_chestct/a4_label_mapping.md. Do not edit in place:
+# a change becomes label_map_v2.yaml so every result names the mapping it used.
+#
+# A RAD scan is positive for a mapped label if ANY of the listed RAD abnormalities is present at
+# ANY of the listed locations (locations: any = every location column).
+#
+# tier
+#   primary    -> in the primary macro AUROC / AUPRC of A5 and A6
+#   secondary  -> reported per label, not in the primary macro (definition scope differs)
+#   excluded   -> not evaluated (no defensible RAD counterpart)
+# match: exact | conditional (near-synonym or location-restricted) | unsuitable
+
+version: v1
+
+location_sets:
+  lung: [lung, right_lung, left_lung, right_upper, right_mid, right_lower, left_upper, left_mid, left_lower,
+         subpleural, centrilobular, interstitial, airways]
+
+labels:
+  medical_material:
+    tier: secondary
+    match: conditional
+    rad: [hardware, catheter_or_port, pacemaker_or_defib, stent, chest_tube, gi_tube, tracheal_tube,
+          heart_valve_replacement, breast_implant, sternotomy, staple, clip, suture]
+    locations: any
+    note: CT-RATE scope of "medical material" is not documented in detail; RAD includes surgical clips,
+          sutures and staples (also abdominal clips). Prevalence 34% vs CT-RATE 10%.
+  arterial_wall_calcification:
+    tier: primary
+    match: conditional
+    rad: [calcification, atherosclerosis, plaque]
+    locations: [aorta]
+    note: aorta only, the dominant arterial site; RAD "heart" is coronary and "aortic_valve" is a valve.
+          Calcified branches reported under other_location / abdomen are not counted (slight undercount).
+  cardiomegaly:
+    tier: primary
+    match: exact
+    rad: [cardiomegaly]
+    locations: any
+  pericardial_effusion:
+    tier: primary
+    match: exact
+    rad: [pericardial_effusion]
+    locations: any
+  coronary_artery_wall_calcification:
+    tier: primary
+    match: conditional
+    rad: [coronary_artery_disease]
+    locations: [heart]
+    note: RAD's coronary label is extracted from CT reports, where it is almost always coronary calcification
+          / atherosclerosis; it may also catch stated CAD history.
+  hiatal_hernia:
+    tier: primary
+    match: conditional
+    rad: [hernia]
+    locations: [diaphragm, esophagus, stomach]
+    note: a hiatal hernia is coded at the diaphragm / esophagus / stomach; abdominal-wall and other hernias are
+          excluded. Rare non-hiatal diaphragmatic hernias are included (cannot be separated).
+  lymphadenopathy:
+    tier: primary
+    match: exact
+    rad: [lymphadenopathy]
+    locations: any
+  emphysema:
+    tier: primary
+    match: exact
+    rad: [emphysema]
+    locations: lung
+    note: lung locations only, so subcutaneous / mediastinal emphysema can never count.
+  atelectasis:
+    tier: primary
+    match: exact
+    rad: [atelectasis]
+    locations: lung
+  lung_nodule:
+    tier: primary
+    match: conditional
+    rad: [nodule, nodulegr1cm, scattered_nod]
+    locations: lung
+    note: lung locations only (RAD nodules also occur in thyroid, adrenal, liver). Granuloma is NOT included
+          (calcified granulomas are reported separately and also in spleen / liver).
+  lung_opacity:
+    tier: secondary
+    match: conditional
+    rad: [opacity]
+    locations: lung
+    note: both are umbrella terms whose scope depends on each dataset's report-labelling rules; not mapped to
+          any more specific finding (groundglass, consolidation ...).
+  pulmonary_fibrotic_sequela:
+    tier: secondary
+    match: conditional
+    rad: [fibrosis, scarring]
+    locations: lung
+    note: CT-RATE means post-inflammatory fibrotic change; RAD "fibrosis" also covers interstitial-lung-disease
+          fibrosis, a different entity.
+  pleural_effusion:
+    tier: primary
+    match: exact
+    rad: [pleural_effusion]
+    locations: any
+  mosaic_attenuation_pattern:
+    tier: excluded
+    match: unsuitable
+    rad: []
+    locations: any
+    note: no RAD counterpart. air_trapping is a different, narrower finding (3% vs 8%).
+  peribronchial_thickening:
+    tier: primary
+    match: conditional
+    rad: [bronchial_wall_thickening]
+    locations: any
+    note: the two terms are used interchangeably in CT reports.
+  consolidation:
+    tier: primary
+    match: exact
+    rad: [consolidation]
+    locations: lung
+  bronchiectasis:
+    tier: primary
+    match: exact
+    rad: [bronchiectasis]
+    locations: any
+    note: bronchiolectasis is a separate RAD label and is not included.
+  interlobular_septal_thickening:
+    tier: primary
+    match: exact
+    rad: [septal_thickening]
+    locations: any

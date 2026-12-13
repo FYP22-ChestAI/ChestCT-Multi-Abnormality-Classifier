@@ -21,8 +21,8 @@ Branch B (NHRD) is pending: the scans have not been received yet. It will start 
 | A1 | Access, inventory, download workflow, compliance | **done**, see [a1_inventory.md](a1_inventory.md); the list of authorised users is still to be confirmed |
 | A2 | Dataset profile and preprocessing compatibility | **done**, see [a2_profile.md](a2_profile.md); pipeline unchanged, `rad_npz` loader added |
 | A3 | CT-RATE vs RAD-ChestCT domain gap | **done**, see [a3_domain_gap.md](a3_domain_gap.md); RAD matches CT-RATE *soft*-kernel texture, anatomy comparable |
-| A4 | Label mapping (18 CT-RATE labels to RAD labels) | next |
-| A5 | Zero-shot evaluation: Full vs LASS, both with QMIL | to do |
+| A4 | Label mapping (18 CT-RATE labels to RAD labels) | **done**, see [a4_label_mapping.md](a4_label_mapping.md); v1 has 14 primary, 3 secondary and 1 excluded label |
+| A5 | Zero-shot evaluation: Full vs LASS, both with QMIL | next |
 | A6 | Adaptation (head / QMIL / LoRA) and data efficiency | to do |
 | A7 | Conclusions | to do |
 
