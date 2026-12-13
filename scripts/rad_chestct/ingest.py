@@ -116,7 +116,7 @@ def main() -> None:
               f"{free:.0f} GB free", flush=True)
         if len(paths) < len(chunk):
             print("stop: some volumes were not fetched (disk floor or network); rerun to resume", flush=True)
-            break
+            sys.exit(2)   # non-zero, so a wrapper script retries instead of moving on
 
 
 if __name__ == "__main__":

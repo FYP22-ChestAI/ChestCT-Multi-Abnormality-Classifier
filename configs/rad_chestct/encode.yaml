@@ -1,0 +1,18 @@
+# RAD-ChestCT stage-2 (encoding) config for Phase A5: the Phase-5 LoRA v2 encoder, embeddings kept in the
+# restricted data/rad_chestct/ tree (never in the shared CT-RATE store).
+data_config: configs/rad_chestct/data.yaml
+encoder: outputs/adapters/lora_dale2s_kernel_v2/a1a48ce9/seed0/encoder.yaml
+selection:
+  source: radchestct
+  run: a5
+  splits: [train, val, test]
+  qc_passed_only: true
+  kernel_classes: null
+encode:
+  embeddings_dir: data/rad_chestct/embeddings
+  device: auto
+  amp_dtype: auto
+  slice_batch_size: 128
+  num_workers: 2
+  min_free_gb: 20
+  limit: null

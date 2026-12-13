@@ -20,7 +20,7 @@ from .quality import QCThresholds
 
 DEFAULT_CONFIG_PATH = "configs/preprocessing.yaml"
 
-_FORMATS = ("nifti", "dicom", "auto")
+_FORMATS = ("nifti", "dicom", "auto", "rad_npz")
 _BUILDERS = ("ctrate", "folder")
 _PATIENT_ID_SOURCES = ("auto", "path", "dicom_tag")
 _TRAIN_KERNELS = ("sharp", "soft")
