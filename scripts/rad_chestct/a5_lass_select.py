@@ -11,9 +11,10 @@ Feature normalisation is the CT-RATE reference model's; prevalence is CT-RATE's.
 
     python scripts/rad_chestct/a5_lass_select.py --splits train val test
 
-Writes (git-ignored): outputs/rad_chestct/a5_zero_shot/scouts/conv/outputs_<split>.npz, the RAD scout cache in
-data/rad_chestct/scout_cache/, and data/rad_chestct/selections/ts_lass_fl_16+16_learned_exit_rad_a5.npz
-(every split in one file, the format the model's `selected` slice sampler reads).
+Writes (git-ignored): the scout outputs (A5: outputs/rad_chestct/a5_zero_shot/scouts/conv/, other runs:
+outputs/rad_chestct/scouts/<run>/conv/), the RAD scout cache (data/rad_chestct/scout_cache/[<run>/]), and
+data/rad_chestct/selections/ts_lass_fl_16+16_learned_exit_rad_<run>.npz (every split in one file, the format
+the model's `selected` slice sampler reads). The selection of a volume depends only on that volume.
 """
 from __future__ import annotations
 
@@ -74,7 +75,15 @@ def ctrate_train_prevalence(base: SelectionContext) -> np.ndarray:
     return np.nanmean(ds.labels(), axis=0)
 
 
-def scouts_for(ctx: RadContext, split: str, dev) -> None:
+def scout_dirs(run: str) -> tuple[Path, Path]:
+    """Thumbnail cache and scout outputs of a run (A5 keeps its original folders)."""
+    if run == "a5":
+        return SCOUT_CACHE, SCOUTS
+    return SCOUT_CACHE / run, ROOT / "outputs/rad_chestct/scouts" / run / "conv"
+
+
+def scouts_for(ctx: RadContext, split: str, dev, run: str) -> Path:
+    SCOUT_CACHE, SCOUTS = scout_dirs(run)
     ds = ctx.data.dataset(split, None, preload=False)
     ids = [r.volume_id for r in ds.records]
     meta = SCOUT_CACHE / f"scout64_{split}.json"
@@ -85,10 +94,11 @@ def scouts_for(ctx: RadContext, split: str, dev) -> None:
     build_scout_cache(ds.records, SCOUT_CACHE, split)
     out = SCOUTS / f"outputs_{split}.npz"
     if out.is_file() and list(np.load(out)["volume_ids"].astype(str)) == ids:
-        return
+        return SCOUTS
     SCOUTS.mkdir(parents=True, exist_ok=True)
     export_scout(load_scout(ROOT / P3.OUT / "scouts/conv/scout.pt", dev), ScoutCache(SCOUT_CACHE, split), ids, out, dev)
     say(f"scout outputs {split}: {len(ids)} volumes -> {out}")
+    return SCOUTS
 
 
 def main() -> None:
@@ -107,8 +117,8 @@ def main() -> None:
 
     chosen, ns, info = {}, {}, {}
     for split in args.splits:
-        scouts_for(ctx, split, dev)
-        idx, probs, ex = X3.select_split(ctx, split, str(SCOUTS), head, net, p1, dev)
+        scouts = scouts_for(ctx, split, dev, args.run)
+        idx, probs, ex = X3.select_split(ctx, split, str(scouts), head, net, p1, dev)
         d = ctx.split(split)
         for v, i, b in zip(d.volume_ids, idx, d.bags):
             chosen[v], ns[v] = np.unique(i), b.shape[0]
@@ -123,8 +133,11 @@ def main() -> None:
             "applied_to": f"radchestct/{args.run}", "frozen_from": X3.TAG, "per_split": info}
     SEL_OUT.mkdir(parents=True, exist_ok=True)
     path = save_selection(build_selection(chosen, ns, meta), SEL_OUT / f"{X3.TAG}_rad_{args.run}.npz")
-    (ROOT / "outputs/rad_chestct/a5_zero_shot").mkdir(parents=True, exist_ok=True)
-    (ROOT / "outputs/rad_chestct/a5_zero_shot" / "lass_selection_summary.json").write_text(json.dumps(meta, indent=1))
+    summary = scout_dirs(args.run)[1].parent.parent / f"lass_selection_summary_{args.run}.json"
+    if args.run == "a5":
+        summary = ROOT / "outputs/rad_chestct/a5_zero_shot" / "lass_selection_summary.json"
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    summary.write_text(json.dumps(meta, indent=1))
     say(f"wrote {path}")
 
 

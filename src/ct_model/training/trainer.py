@@ -37,7 +37,7 @@ from . import metrics as M
 from .config import ExperimentConfig, parse_experiment
 from .data import ExperimentData, open_data
 from .records import (
-    TRAIN_LEDGER, append_row, config_hash, ensure_dir, environment, git_info, is_finished, now_utc, read_json,
+    TRAIN_LEDGER, append_row, config_hash, ensure_dir, environment, file_sha256, git_info, is_finished, now_utc, read_json,
     run_dir, run_id, write_json,
 )
 
@@ -62,6 +62,25 @@ def _param_groups(model: torch.nn.Module, weight_decay: float) -> list[dict]:
         if p.requires_grad:
             (decay if p.ndim >= 2 else no_decay).append(p)
     return [{"params": decay, "weight_decay": weight_decay}, {"params": no_decay, "weight_decay": 0.0}]
+
+
+def init_source(cfg: ExperimentConfig) -> Path:
+    return Path(cfg.init["from"].format(seed=cfg.seed)) / "checkpoints" / "best.pt"
+
+
+def init_from_source(model: VolumeClassifier, cfg: ExperimentConfig, names: list[str], log: Callable[[str], None]) -> None:
+    """Load a trained run's best weights (feature norm included) and freeze everything but ``init.trainable``."""
+    src = init_source(cfg)
+    state = torch.load(src, map_location="cpu", weights_only=True)
+    if list(state["label_names"]) != list(names):
+        raise ValueError(f"{src}: labels differ from this run's labels")
+    model.load_state_dict(state["model"])
+    trainable = cfg.init.get("trainable", "all")
+    keep = {"head": ("head.",), "aggregator+head": ("aggregator.", "head."), "all": ("",)}[trainable]
+    for n, p in model.named_parameters():
+        p.requires_grad_(n.startswith(keep))
+    n_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    log(f"initialised from {src}; trainable: {trainable} ({n_train:,} of {sum(p.numel() for p in model.parameters()):,} parameters)")
 
 
 def lr_factor(step: int, warmup_steps: int, total_steps: int) -> float:
@@ -148,6 +167,8 @@ def train_experiment(cfg: ExperimentConfig, log: Callable[[str], None] = say) ->
                      "train_patients": len({r.patient_id for r in train_ds.records}),
                      "val_patients": len({r.patient_id for r in val_ds.records}),
                      "train_prevalence": dict(zip(names, np.nanmean(y_train, 0).round(4).tolist()))},
+            **({"init": {**cfg.init, "source_checkpoint": str(init_source(cfg)),
+                         "source_sha256": file_sha256(init_source(cfg))}} if cfg.init is not None else {}),
         })
         (out / "config.yaml").write_text(yaml.safe_dump(cfg.to_dict(), sort_keys=False), encoding="utf-8")
         write_json(out / "labels.json", names)
@@ -157,10 +178,13 @@ def train_experiment(cfg: ExperimentConfig, log: Callable[[str], None] = say) ->
     device = resolve_device(cfg.device)
     model = build_model(cfg, data.store.embed_dim, names)
     y_train = train_ds.labels()
-    if cfg.features.standardize:
-        model.feature_norm.fit(train_ds.bag(i) for i in range(len(train_ds)))
-    if cfg.head_prior_bias:
-        model.head.init_prior(np.nanmean(y_train, axis=0))
+    if cfg.init is not None:
+        init_from_source(model, cfg, names, log)
+    else:
+        if cfg.features.standardize:
+            model.feature_norm.fit(train_ds.bag(i) for i in range(len(train_ds)))
+        if cfg.head_prior_bias:
+            model.head.init_prior(np.nanmean(y_train, axis=0))
     loss_fn = LOSSES.build(cfg.loss, train_labels=y_train).to(device)
     model.to(device)
 
@@ -194,6 +218,8 @@ def train_experiment(cfg: ExperimentConfig, log: Callable[[str], None] = say) ->
         loader = DataLoader(train_ds, batch_size=o.batch_size, shuffle=True, collate_fn=collate_bags, num_workers=0,
                             generator=torch.Generator().manual_seed(cfg.seed * 100_003 + epoch))
         model.train()
+        if cfg.init is not None and cfg.init.get("trainable", "all") == "head":
+            model.aggregator.eval()  # a frozen aggregator stays deterministic (no dropout): a linear probe
         running, seen = 0.0, 0
         for batch in loader:
             logits = model(batch["bags"].to(device), batch["mask"].to(device)).logits
@@ -201,7 +227,7 @@ def train_experiment(cfg: ExperimentConfig, log: Callable[[str], None] = say) ->
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             if o.grad_clip:
-                torch.nn.utils.clip_grad_norm_(model.parameters(), o.grad_clip)
+                torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], o.grad_clip)
             optimizer.step()
             scheduler.step()
             running += float(loss.detach()) * len(batch["volume_id"])

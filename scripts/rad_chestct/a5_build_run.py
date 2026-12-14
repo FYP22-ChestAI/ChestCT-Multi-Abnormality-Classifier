@@ -5,6 +5,10 @@ the pre-specified subgroups (A2), and the 18 label_* columns of the label mappin
 are empty). Rebuild it whenever more volumes are cached; the model code records the manifest's sha256.
 
     python scripts/rad_chestct/a5_build_run.py --labels v1
+    python scripts/rad_chestct/a5_build_run.py --run a6_f25_d0 --train-keys <ids.txt> --val-keys <ids.txt>   (A6)
+
+--train-keys / --val-keys restrict the train / val rows to those volume ids (A6 data fractions, the val300
+sample); every listed volume must be cached. Test rows are always every cached test volume.
 
 Writes data/rad_chestct/runs/radchestct/a5/manifest.csv (git-ignored) and the cache record
 (fingerprint) of data/rad_chestct/cache, which the embedding store is keyed on.
@@ -39,7 +43,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--labels", default="v1", help="label-mapping version (data/rad_chestct/labels/<v>/)")
     ap.add_argument("--run", default="a5")
+    ap.add_argument("--train-keys", help="file of train volume ids to keep (default: every cached train volume)")
+    ap.add_argument("--val-keys", help="file of val volume ids to keep (default: every cached val volume)")
     args = ap.parse_args()
+    keep = {split: set(Path(f).read_text().split()) for split, f in (("train", args.train_keys), ("val", args.val_keys)) if f}
 
     cfg = load_config(DATA_CONFIG)
     cache = Path(cfg.paths.cache_dir)
@@ -62,6 +69,12 @@ def main() -> None:
             "z_extent_mm": float(m.final_numslices) * 0.8,
         })
     man = pd.DataFrame(rows)
+    for split, ids in keep.items():
+        missing = ids - set(man.volume_id)
+        if missing:
+            raise SystemExit(f"{len(missing)} listed {split} volumes are not cached yet (e.g. {sorted(missing)[0]})")
+        man = man[(man.split != split) | man.volume_id.isin(ids)]
+    man = man.reset_index(drop=True)
     man["thick_slices"] = man.slice_thickness >= 1.0              # pre-specified subgroups (A2)
     man["long_scan"] = man.z_extent_mm > 450
 

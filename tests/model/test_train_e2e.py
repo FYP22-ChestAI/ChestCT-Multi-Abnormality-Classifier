@@ -117,3 +117,28 @@ def test_resume_continues_an_interrupted_run(mil_project, monkeypatch):
     assert any("resuming" in line and "after epoch 3" in line for line in logs)
     assert result.epochs_run == 6
     assert list(pd.read_csv(run / "metrics.csv").epoch) == [1, 2, 3, 4, 5, 6]
+
+
+@pytest.mark.parametrize("trainable", ["head", "aggregator+head"])
+def test_init_from_a_trained_run_freezes_the_rest(mil_project, monkeypatch, trainable):
+    """Adaptation (RAD-ChestCT A6): start from a trained run's best weights, train only ``trainable``."""
+    import dataclasses
+
+    from ct_model.training.config import load_experiment, override
+    from ct_model.training.trainer import load_trained, train_experiment
+
+    base = override(load_experiment(str(mil_project["exp"])), **{"optim.max_epochs": 3, "optim.patience": 100})
+    src = train_experiment(base, log=lambda _: None).dir
+    template = str(src).replace("seed0", "seed{seed}")
+    cfg = dataclasses.replace(base, name="synth_adapt", init={"from": template, "trainable": trainable})
+    logs = []
+    out = train_experiment(cfg, log=logs.append).dir
+    assert out != src and any("initialised from" in line for line in logs)
+    info = json.loads((out / "run_info.json").read_text())
+    assert info["init"]["trainable"] == trainable and info["init"]["source_checkpoint"].startswith(str(src))
+
+    a, b = load_trained(src).model.state_dict(), load_trained(out).model.state_dict()
+    for name in a:
+        same = torch.equal(a[name], b[name])
+        frozen = name.startswith("feature_norm.") or (trainable == "head" and name.startswith("aggregator."))
+        assert same == frozen, name  # frozen parts are unchanged, the trained parts moved

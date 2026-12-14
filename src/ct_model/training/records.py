@@ -55,6 +55,8 @@ def config_hash(cfg: ExperimentConfig, store_name: str, manifest_sha256: str) ->
     settings = cfg.to_dict()
     for key in NOT_HASHED:
         settings.pop(key, None)
+    if settings.get("init") is None:
+        settings.pop("init", None)  # the default: configs from before it existed keep their hash
     if settings.get("data", {}).get("eval_slice_sampler") == {"mode": "all"}:
         settings["data"].pop("eval_slice_sampler")  # the default: configs from before it existed keep their hash
     for key in ("train_slice_sampler", "eval_slice_sampler"):
