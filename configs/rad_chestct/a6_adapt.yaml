@@ -1,0 +1,39 @@
+# RAD-ChestCT A6: adaptation of the Phase-5 CT-RATE models to RAD-ChestCT (protocol: docs/rad_chestct/a6_adaptation.md).
+# Fixed 14 Dec 2026, before any adaptation run. Every run starts from the CT-RATE best checkpoint of the same seed
+# (seed k <- source seed k) and keeps the CT-RATE feature standardisation. Model selection (early stopping) and
+# thresholds use the RAD validation sample (val300) only; RAD test is scored once, after the configuration is final.
+
+sources:          # model -> CT-RATE run (5 seeds); architecture, samplers and loss are copied from it
+  full: outputs/experiments/p5x_full_qmil_tf_q4/8bf0e87e
+  lass: outputs/selection/runs/p5x_qmil_tf_q4/d44a0560
+
+strategies:       # trainable part -> optimiser settings (AdamW, cosine decay after warm-up, best val macro AUROC)
+  A:              # classification layer only (linear probe on the frozen QMIL output)
+    trainable: head
+    lr: 1.0e-3
+  B:              # QMIL aggregator + classification layer
+    trainable: aggregator+head
+    lr: 1.0e-4
+  # C (LoRA in selected encoder layers + head) is a later sub-step: it needs new embeddings per run.
+
+optim:            # shared by A and B
+  batch_size: 16
+  weight_decay: 0.01
+  max_epochs: 40
+  warmup_epochs: 1
+  patience: 10
+  grad_clip: 1.0
+  monitor: val_macro_auroc
+
+# training-data fractions of RAD train PATIENTS (a6_train_order.csv, seed 0). 1% (21 patients) is not used:
+# 9 of 14 primary labels have < 5 positives and one has none. draws: d0 = the nested prefix of the order;
+# d1, d2 = other random patient subsets (5% / 10% from the 25% prefix, 25% from all of train).
+fractions:
+  5: [0, 1, 2]
+  10: [0, 1, 2]
+  25: [0, 1, 2]
+  50: [0]
+  100: [0]
+
+seeds: [0, 1, 2, 3, 4]
+output_dir: outputs/rad_chestct/a6/runs

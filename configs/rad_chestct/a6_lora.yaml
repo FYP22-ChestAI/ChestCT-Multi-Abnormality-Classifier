@@ -1,0 +1,33 @@
+# RAD-ChestCT A6, strategy C: adapt the encoder with LoRA, then the aggregator + head (protocol: docs/rad_chestct/
+# a6_adaptation.md, section "Strategy C"). Fixed 16 Dec 2026, after the A / B validation results and before any C run.
+# Driver: scripts/rad_chestct/a6_lora.py. Every choice uses val300; RAD test is not read.
+
+adapter:                                  # -> ct_model.adapt (one adapter per data fraction, seed 0)
+  encoder: dale_ct_2s
+  adapter_from: outputs/adapters/lora_dale2s_kernel_v2/a1a48ce9/seed0/adapter.safetensors   # the CT-RATE LoRA v2 weights
+  init_from: outputs/experiments/p5x_full_qmil_tf_q4/8bf0e87e/seed0                          # FeatureNorm, QMIL and head (CT-RATE)
+  data_config: configs/rad_chestct/data.yaml
+  encode_config: configs/rad_chestct/encode.yaml
+  lora: {r: 8, alpha: 16, dropout: 0.05, target_modules: [qkv, proj], last_n_blocks: 12}     # as v2 (589,824 parameters)
+  slices: {train_k: 48, val_k: 48}
+  consistency: {pairs: false, embedding_weight: 0.0, prediction_weight: 0.0, augment_prob: 0.0}  # labels only: RAD has one kernel per scan
+  optim:
+    lr_head: 1.0e-4                       # the strategy-B learning rate
+    weight_decay: 1.0e-2
+    scans_per_step: 2
+    accumulation: 8                       # 16 scans per optimiser step, as A / B
+    grad_clip: 1.0
+    monitor: val_macro_auroc
+    checkpoint: true
+  seed: 0
+  output_dir: outputs/rad_chestct/a6/adapters
+
+lr_search: {fraction: 25, lr_lora: [1.0e-4, 3.0e-5]}   # the better best-epoch val300 macro AUROC is used for every fraction
+epochs: {10: 20, 25: 20, 50: 10, 100: 10}              # more epochs for the small subsets (fewer steps per epoch)
+warmup_share: 0.1                                      # of all optimiser steps
+
+# then: the adapted encoder is frozen, RAD is re-encoded, and strategy B (aggregator + head, same settings and seeds as
+# a6_adapt.yaml) is trained on the new embeddings, so C and B differ only in the encoder. LASS keeps its frozen selection,
+# made with the CT-RATE LoRA v2 encoder.
+heads: {strategy: B, models: [full, lass], seeds: [0, 1, 2, 3, 4]}
+min_free_gb: 10

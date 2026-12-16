@@ -88,6 +88,10 @@ class ExperimentConfig:
     seed: int = 0
     device: str = "auto"
     output_dir: str = "outputs/experiments"
+    # start from a trained run instead of from scratch (target-domain adaptation, RAD-ChestCT A6):
+    #   from       run directory of the source seed; "{seed}" is replaced by this config's seed
+    #   trainable  head | aggregator+head | all   (the rest is frozen; the source feature norm is kept)
+    init: dict | None = None
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -95,12 +99,17 @@ class ExperimentConfig:
         for part in ("aggregator", "head", "loss"):
             if "type" not in (getattr(self, part) or {}):
                 raise ValueError(f"{part} needs a type")
+        if self.init is not None:
+            if "from" not in self.init or self.init.get("trainable", "all") not in TRAINABLE:
+                raise ValueError(f"init needs 'from' and trainable in {TRAINABLE}, got {self.init!r}")
         if self.device not in ("auto", "cuda", "cpu"):
             raise ValueError(f"device must be auto, cuda or cpu, got {self.device!r}")
 
     def to_dict(self) -> dict:
         return _plain(asdict(self))
 
+
+TRAINABLE = ("head", "aggregator+head", "all")
 
 # settings that do not change WHAT is learned: left out of the config hash, so seeds of one config group
 NOT_HASHED = ("name", "seed", "device", "output_dir", "data_config", "encode_config")

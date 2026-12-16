@@ -157,6 +157,12 @@ def phase5() -> dict | None:
     return _phase4(str(path), path.stat().st_mtime) if path.is_file() else None
 
 
+def rad_chestct() -> dict | None:
+    """The RAD-ChestCT numbers (outputs/rad_chestct/app_data.json, from scripts/rad_chestct/make_app_data.py), or None."""
+    path = Path("outputs/rad_chestct/app_data.json")
+    return _phase4(str(path), path.stat().st_mtime) if path.is_file() else None
+
+
 @dataclass(frozen=True)
 class Phase5Model:
     """A Phase-5 LASS model (outputs/phase5/model*/model.json, from scripts/phase5/step6_model.py): the primary model

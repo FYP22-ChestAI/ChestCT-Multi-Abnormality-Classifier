@@ -1,0 +1,40 @@
+# RAD-ChestCT data config (Phase A5). The `preprocess` and `qc` blocks are COPIED from
+# configs/preprocessing.yaml unchanged (same cache fingerprint); only the paths point at the
+# restricted, git-ignored data/rad_chestct/ tree, and there is one source, radchestct.
+# Built by scripts/rad_chestct/ingest.py (cache) and scripts/rad_chestct/a5_build_run.py (run manifest).
+paths:
+  raw_dir: data/rad_chestct/volumes
+  cache_dir: data/rad_chestct/cache
+  runs_dir: data/rad_chestct/runs
+  metadata_dir: data/rad_chestct/metadata
+  state_dir: data/rad_chestct/ingest_state
+  splits_dir: data/rad_chestct/splits
+  kernel_table: configs/kernel_classes.csv
+sources:
+  radchestct:
+    format: rad_npz
+    raw_dir: data/rad_chestct/volumes
+    manifest_builder: folder
+preprocess:
+  target_spacing_zyx:
+  - 1.5
+  - 0.75
+  - 0.75
+  target_size_hw:
+  - 224
+  - 224
+  crop_margin: 4
+  crop_threshold_hu: -500.0
+  crop_cc_downsample: 4
+  resize_mode: stretch
+  min_change_ratio: 0.05
+  hu_floor: -1024
+  device: cpu
+  version: m1-v3
+qc:
+  min_slices: 80
+  max_slices: 650
+  hu_min_uncalibrated: -500.0
+  min_std: 1.0
+  z_spacing_low: 0.3
+  z_spacing_high: 3.0
