@@ -14,7 +14,8 @@ A view is a real reconstruction (a sharp / soft pair of one scan) or, for a one-
 augmentation of the same slices (ct_model.adapt.augment).
 
 * Init: FeatureNorm, aggregator and head from a finished phase-1 run (``init_from``), so training starts from a
-  working classifier and LoRA's B = 0 makes the encoder start exactly at the frozen one.
+  working classifier and LoRA's B = 0 makes the encoder start exactly at the frozen one. ``adapter_from`` starts
+  from an already trained adapter instead (RAD-ChestCT A6: adapt the CT-RATE LoRA v2 encoder further).
 * Memory (16 GB): k slices per view (random_k), the blocks before the first adapted one without gradients, the
   adapted ones gradient-checkpointed, bf16 autocast, a few scans per pass and gradient accumulation.
 * Selection: each epoch, val (uniform_k slices, both kernels) -> macro AUROC (``optim.monitor``) and the paired
@@ -48,12 +49,12 @@ from ct_preprocessing.config import load_config
 from ..config import encoder_config_path, load_encoder_config
 from ..data.slices import SliceSampler
 from ..data.volumes import label_names, load_run_manifest, manifest_sha256, select_volumes
-from ..encoders.lora import forward_features_split, lora_parameters, save_adapter
+from ..encoders.lora import forward_features_split, load_adapter, lora_parameters, save_adapter
 from ..encoders.registry import build_encoder
 from ..models.volume_classifier import FeatureNorm, VolumeClassifier
 from ..registry import LOSSES
 from ..training import metrics as M
-from ..training.records import append_row, ensure_dir, environment, git_info, is_finished, now_utc, read_json, write_json
+from ..training.records import append_row, ensure_dir, environment, file_sha256, git_info, is_finished, now_utc, read_json, write_json
 from ..training.trainer import build_model, load_trained, lr_factor
 from ..utils.device import resolve_device
 from ..utils.log import say
@@ -284,6 +285,8 @@ def train_adapter(cfg: AdaptConfig, log: Callable[[str], None] = say, workers: i
 
     enc_cfg = load_encoder_config(cfg.encoder)
     encoder = build_encoder(replace(enc_cfg, lora=dict(cfg.lora)), frozen=False)
+    if cfg.adapter_from:
+        load_adapter(encoder, cfg.adapter_from)
     init_cfg = None
     if cfg.init_from:
         trained = load_trained(cfg.init_from, device="cpu")
@@ -354,6 +357,7 @@ def train_adapter(cfg: AdaptConfig, log: Callable[[str], None] = say, workers: i
                      "train_scans": len(train_items), "train_pairs": n_pairs, "val_scans": len(val_items),
                      "val_pairs": sum(len(i.views) == 2 for i in val_items)},
             "lora_parameters": int(sum(p.numel() for p in lora)), "label_names": names,
+            **({"adapter_from": cfg.adapter_from, "adapter_from_sha256": file_sha256(cfg.adapter_from)} if cfg.adapter_from else {}),
         })
         (out / "config.yaml").write_text(yaml.safe_dump(cfg.to_dict(), sort_keys=False), encoding="utf-8")
     log(f"{rid}: {len(train_items)} train scans ({n_pairs} sharp/soft pairs), {len(val_items)} val scans; "

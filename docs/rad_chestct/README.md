@@ -23,8 +23,8 @@ Branch B (NHRD) is pending: the scans have not been received yet. It will start 
 | A3 | CT-RATE vs RAD-ChestCT domain gap | **done**, see [a3_domain_gap.md](a3_domain_gap.md); RAD matches CT-RATE *soft*-kernel texture, anatomy comparable |
 | A4 | Label mapping (18 CT-RATE labels to RAD labels) | **done**, see [a4_label_mapping.md](a4_label_mapping.md); v1 has 14 primary, 3 secondary and 1 excluded label |
 | A5 | Zero-shot evaluation: Full vs LASS, both with QMIL | **done**, see [a5_zero_shot.md](a5_zero_shot.md): RAD test macro AUROC 0.770 (Full) / 0.766 (LASS), LASS − Full −0.004 [−0.010, +0.002] at 12% of the compute |
-| A6 | Adaptation (head / QMIL / LoRA) and data efficiency | **running**, see [a6_adaptation.md](a6_adaptation.md): protocol fixed, pipeline piloted, train downloading |
-| A7 | Conclusions | to do |
+| A6 | Adaptation (head / QMIL / LoRA) and data efficiency | **done**, see [a6_adaptation.md](a6_adaptation.md): RAD test LASS 0.766 → 0.793 after adaptation (+0.027 [+0.017, +0.039]), LASS not shown to differ from Full, LoRA adds nothing measurable over B for LASS |
+| A7 | Conclusions | **done**, see [a7_conclusions.md](a7_conclusions.md); PDF progress report in the git-ignored `outputs/reports/rad_chestct/` |
 
 ### A5 sub-steps
 

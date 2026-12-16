@@ -121,11 +121,31 @@ with left:
             st.caption(f"Same LASS selection as Phase 3, so {pick['flops'] if p3 is not None else 10:.1f} % of the encoder "
                        "compute. Matches Phase 2 retrained on the same data, and is better on the weak findings.")
 
+    rad = ui.rad_chestct()
+    if rad is not None:
+        with st.container(border=True):
+            st.markdown("**External test: RAD-ChestCT (another hospital)**")
+            zm, gap = rad["zero_shot"]["summary"]["models"], rad["zero_shot"]["summary"]["lass_minus_full"]["auroc"]
+            a, b, c = st.columns(3)
+            a.metric("LASS, no adaptation", f"{zm['lass']['macro_auroc']['value']:.3f}",
+                     help="RAD test (360 scans), macro AUROC over the 14 findings that map from one label set to the other.")
+            b.metric("vs full slices", f"{gap['value']:+.3f}", help=f"Paired 95% CI {gap['lo']:+.4f} to {gap['hi']:+.4f}.")
+            if rad["test"]:
+                rec = rad["test"]["summary"]["recommended"]["strategy"]
+                g = next(x for x in rad["test"]["gains"] if x["run"] == f"a6_lass_{rec}_f100d0")
+                c.metric("LASS, adapted", f"{g['auroc']:.3f}", f"{g['gain_auroc']:+.3f}",
+                         help=f"Strategy {rec}, 2,286 RAD training scans. 95% CI of the gain {g['gain_auroc_lo']:+.4f} to "
+                              f"{g['gain_auroc_hi']:+.4f}.")
+            else:
+                c.metric("LASS, adapted", "running", help="RAD test is read once, when every adaptation run is finished.")
+            st.caption("14 findings, so not comparable with the 18-finding scores above.")
+
     for page, label, icon in [("views/dataset.py", "Dataset", ":material/database:"),
                               ("views/compare.py", "Compare models", ":material/leaderboard:"),
                               ("views/selection.py", "Slice selection (Phase 3)", ":material/filter_list:"),
                               ("views/phase4.py", "Error analysis (Phase 4)", ":material/troubleshoot:"),
                               ("views/phase5.py", "Better LASS (Phase 5)", ":material/trending_up:"),
+                              ("views/external.py", "External test (RAD-ChestCT)", ":material/public:"),
                               ("views/criteria.py", "Evaluation criteria", ":material/rule:"),
                               ("views/predict.py", "Predict a scan", ":material/radiology:")]:
         st.page_link(page, label=f"**{label} →**", icon=icon)

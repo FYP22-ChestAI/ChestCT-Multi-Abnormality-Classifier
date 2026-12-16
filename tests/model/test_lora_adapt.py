@@ -8,6 +8,7 @@ import yaml
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
+load_file = pytest.importorskip("safetensors.torch").load_file
 
 from ct_model.adapt.augment import blur, kernel_augment, sharpen  # noqa: E402
 from ct_model.adapt.config import parse_adapt_config  # noqa: E402
@@ -162,6 +163,15 @@ def test_an_adaptation_run_writes_a_usable_encoder_and_experiment(adapt_project,
     with pytest.raises(Exception, match="already adapted"):
         train_adapter(cfg, log=logs.append, workers=0)
     assert replace(cfg, seed=1).run_dir("abcdef12").name == "seed1"
+
+    # adapter_from continues from trained LoRA weights: with a zero learning rate they come out unchanged
+    src = res.dir / "adapter.safetensors"
+    again = replace(cfg, name="tiny_more", adapter_from=str(src), optim=replace(cfg.optim, epochs=1, lr_lora=0.0, lr_head=0.0))
+    assert again.config_hash("m") != replace(again, adapter_from=None).config_hash("m")
+    more = train_adapter(again, log=logs.append, workers=0)
+    a, b = load_file(str(src)), load_file(str(more.dir / "adapter.safetensors"))
+    assert set(a) == set(b) and all(torch.equal(a[k], b[k]) for k in a)
+    assert yaml.safe_load((more.dir / "run_info.json").read_text())["adapter_from_sha256"]
 
 
 def test_resume_state_holds_only_what_trains():

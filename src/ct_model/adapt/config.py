@@ -82,6 +82,7 @@ class AdaptConfig:
     name: str
     encoder: str = "dale_ct_2s"                    # the base encoder (configs/model/encoders/<name>.yaml)
     init_from: str | None = None                   # a finished phase-1 run: FeatureNorm, aggregator and head
+    adapter_from: str | None = None                # start from these trained LoRA weights (.safetensors, same lora section); null = B = 0
     data_config: str = "configs/preprocessing.yaml"
     encode_config: str = "configs/model/encode.yaml"
     data: AdaptData = field(default_factory=AdaptData)
@@ -111,6 +112,8 @@ class AdaptConfig:
         settings = self.to_dict()
         for key in NOT_HASHED:
             settings.pop(key, None)
+        if settings.get("adapter_from") is None:   # added later: runs without it keep their hash
+            settings.pop("adapter_from", None)
         payload = {"config": settings, "manifest_sha256": manifest_sha256}
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
