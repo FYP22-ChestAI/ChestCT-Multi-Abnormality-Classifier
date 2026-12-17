@@ -277,3 +277,49 @@ def test_heads_on_a_selection_file_train_and_evaluate(mil_project, monkeypatch, 
     assert _call(monkeypatch, "evaluate_mil", "--experiment-dir", run, "--no-clinical") == 0
     preds = pd.read_csv(next(run.glob("eval/*/predictions.csv")))
     assert len(preds) == (man.split == "test").sum()
+
+
+# ------------------------------------------------------------------ warm start (re-fitting the selector on a new dataset)
+def test_train_heads_continues_from_given_weights():
+    from ct_model.selection.heads import forward_bags, train_heads
+    from ct_model.training import metrics as M
+
+    cfg = parse_experiment({"name": "warm", "aggregator": {"type": "abmil", "hidden_dim": 8},
+                            "optim": {"max_epochs": 3, "warmup_epochs": 0, "batch_size": 8, "lr": 1e-2}})
+    rng = np.random.default_rng(0)
+    y = (np.arange(48)[:, None] // np.array([1, 2]) % 2).astype(np.float32)
+    bags = [(rng.normal(size=(5, 6)) + np.r_[3 * y[i], np.zeros(4)]).astype(np.float32) for i in range(48)]
+    y[:4, 1] = np.nan                                                    # unknown labels stay masked
+    fit = lambda **k: train_heads(cfg, 2, ["a", "b"], lambda i, ep, r: bags[i], y, bags, y, bags, seed=0, device="cpu", **k)  # noqa: E731
+    start = {k: v.clone() for k, v in fit(epochs=1).state_dict().items()}
+    log = []
+    same = fit(init=start, lr=1e-12, log=log.append)                     # no real step: the start weights must come back
+    assert "epoch  0" in log[0] and len(log) == 4
+    for k, v in same.state_dict().items():
+        assert torch.allclose(v, start[k], atol=1e-6), k
+    moved = fit(init=start)
+    assert torch.equal(moved.feature_norm.state_dict()[next(iter(moved.feature_norm.state_dict()))],
+                       same.feature_norm.state_dict()[next(iter(same.feature_norm.state_dict()))])     # FeatureNorm is never re-fitted
+    auc = lambda m: M.summary(y, forward_bags(m, bags, "cpu")[0])["macro_auroc"]  # noqa: E731
+    assert auc(moved) >= auc(same)                                       # the start weights count as epoch 0
+
+
+def test_scout_warm_start_keeps_the_start_weights_when_training_does_not_help(tmp_path):
+    from types import SimpleNamespace
+
+    from ct_model.selection.scout import ScoutNet, load_scout, train_scout
+
+    rng = np.random.default_rng(0)
+    ids = ["v0", "v1", "v2"]
+    vols = {v: rng.integers(0, 255, (9, 64, 64), dtype=np.uint8) for v in ids}
+    bags = {v: rng.normal(size=(9, 1024)).astype(np.float32) for v in ids}
+    start = ScoutNet(2, width=16, context="conv").eval()
+    init = {k: v.clone() for k, v in start.state_dict().items()}
+    with torch.no_grad():                                               # the target is the start scout's own output: KL 0
+        att = {v: torch.softmax(start(torch.from_numpy(vols[v]))["rel"].T, 1).numpy() for v in ids}
+    cache, teacher = SimpleNamespace(volume=vols.__getitem__), SimpleNamespace(attention=att.__getitem__)
+    train_scout(cache, cache, teacher, teacher, ids, ids, bags.__getitem__, SimpleNamespace(mean=torch.zeros(1024), std=torch.ones(1024)), 2, tmp_path, "cpu",
+                epochs=2, lr=1e-2, init=init)                            # nothing can beat the start weights
+    got = load_scout(tmp_path / "scout.pt", "cpu").state_dict()
+    assert torch.load(tmp_path / "scout.pt", weights_only=True)["epoch"] == 0
+    assert all(torch.allclose(got[k], init[k]) for k in init if got[k].is_floating_point())

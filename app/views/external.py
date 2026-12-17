@@ -1,5 +1,5 @@
 """RAD-ChestCT: the external evaluation. How the CT-RATE models do on another hospital's scans without any change (A5), and
-how much RAD training data and which adaptation recover the loss (A6).
+how much RAD training data and which adaptation recover the loss (A6), what causes the drop, and a replication on scans never used before (A8).
 
 Reads outputs/rad_chestct/app_data.json (scripts/rad_chestct/make_app_data.py): aggregate numbers only. RAD-ChestCT may not be
 passed on, so this page shows no scan, no per-scan prediction and offers no RAD scan in "Predict a scan".
@@ -62,7 +62,9 @@ else:
     m[3].metric("LASS adapted", "test pending", border=True,
                 help="Adaptation is still running. RAD test is read once, when every run is finished.")
 
-tab_zs, tab_adapt, tab_compute, tab_limits = st.tabs(["Without adaptation", "With adaptation", "Compute", "Limits"])
+A8 = D.get("a8")
+tab_zs, tab_adapt, tab_hold, tab_why, tab_compute, tab_limits = st.tabs(
+    ["Without adaptation", "With adaptation", "Second check", "Why it drops", "Compute", "Limits"])
 
 with tab_zs:
     left, right = st.columns([3, 2], gap="large")
@@ -87,8 +89,8 @@ with tab_zs:
             tooltip=["finding", "dataset", alt.Tooltip("value:Q", format=".3f", title="AUROC"),
                      alt.Tooltip("change:Q", format="+.3f", title="RAD − CT-RATE"), alt.Tooltip("n_pos:Q", title="RAD positives")])
         st.altair_chart((line + dots).properties(height=410), width="stretch")
-        st.caption("The drop is uneven. Arterial calcification falls most; RAD's label covers the aorta only, so a label mismatch is "
-                   "the leading explanation there, though not proven. Cardiomegaly, emphysema and hiatal hernia hold up.")
+        st.caption("The drop is uneven. Arterial calcification falls most; the tab \"Why it drops\" shows that the limit there is in RAD's "
+                   "scans or labels. Cardiomegaly, emphysema and hiatal hernia hold up.")
     with right:
         st.markdown("**Macro AUROC**")
         t = ref.assign(model=ref.model.map({"full": "Full", "lass": "LASS ★"}),
@@ -208,6 +210,112 @@ with tab_adapt:
     st.caption(f"Without adaptation, CT-RATE thresholds call too many findings on RAD. Calibrating on 300 local scans brings LASS's "
                f"calibration error from {e['raw']:.3f} to {e['rad_val_platt']:.3f}, but does not change the ranking (AUROC).")
 
+with tab_hold:
+    H = (A8 or {}).get("holdout")
+    if not H:
+        st.info("Not scored yet. 492 RAD scans that no earlier step used are scored once.", icon=":material/hourglass_top:")
+    else:
+        HM, HP = pd.DataFrame(H["models"]), pd.DataFrame(H["pairs"])
+        hs = H["summary"]
+        names = {"full_zero-shot": "Full, no adaptation", "full_A": "Full, A", "full_B": "Full, B", "full_C": "Full, C",
+                 "lass_zero-shot": "LASS ★, no adaptation", "lass_A": "LASS ★, A", "lass_B": "LASS ★, B", "lass_C": "LASS ★, C",
+                 "lass_B_refit": "LASS, B, selector re-fitted on RAD", "lass_B_even": "LASS heads, B, evenly spaced slices"}
+        sets = {"val300": "val300 (used to choose settings)", "holdout": f"new scans ({hs['n_scans']})", "test": "RAD test (360)",
+                "holdout + test": "new scans + test"}
+        pr = HP.set_index(["set", "new", "old"])
+        one = lambda s, a, b, nd=3: ci(*pr.loc[(s, a, b), ["auroc", "lo", "hi"]], nd)  # noqa: E731
+        st.markdown(f"**Does the result hold on {hs['n_scans']} scans that no earlier step used?**")
+        st.markdown("Macro AUROC")
+        t = HM[HM.model.isin([k for k in names if k in set(HM[HM.set == "test"].model)])]
+        t = t.assign(v=[f"{v:.3f}" for v in t.auroc]).pivot(index="model", columns="set", values="v").loc[[k for k in names if k in set(t.model)], list(sets)]
+        t.index = [names[k] for k in t.index]
+        st.dataframe(t.rename(columns=sets), width="stretch")
+        st.markdown("Paired differences")
+        rows = [("LASS: B − no adaptation", "lass_B", "lass_zero-shot"), ("LASS: C − B", "lass_C", "lass_B"), ("LASS − Full, no adaptation", "lass_zero-shot", "full_zero-shot"),
+                ("LASS − Full, A", "lass_A", "full_A"), ("LASS − Full, B", "lass_B", "full_B"), ("LASS − Full, C", "lass_C", "full_C")]
+        st.dataframe(pd.DataFrame([{"comparison": n, **{sets[s]: one(s, x, y) for s in ("holdout", "test", "holdout + test")}} for n, x, y in rows]),
+                     hide_index=True, width="stretch")
+        st.caption("5-seed ensembles, 14 findings, paired patient bootstrap, 95% intervals. The new scans come from the same hospital as RAD test. "
+                   "Not corrected for multiple comparisons.")
+        OP8 = pd.DataFrame(H["optimism"]).set_index(["set", "model", "strategy"])
+        o = OP8.loc[("holdout", "lass", "B")]
+        st.info(f"Adaptation still helps on the new scans, but less: {one('holdout', 'lass_B', 'lass_zero-shot')} for LASS with B, against "
+                f"{o.val300_gain:+.3f} on the 300 scans that were used to choose settings. Scores on those 300 scans run high, so use the "
+                "new scans and RAD test to judge the method.", icon=":material/lightbulb:")
+        st.markdown("**Change per finding, LASS: B − no adaptation**")
+        LG8 = pd.DataFrame(H["label_gains"])
+        LG8 = LG8[(LG8.model == "lass") & (LG8.tier == "primary") & LG8.set.isin(["holdout", "test"])].copy()
+        LG8["finding"], LG8["scans"] = LG8.label.map(nice), LG8.set.map(sets)
+        order8 = LG8.groupby("finding").gain.mean().sort_values(ascending=False).index.tolist()
+        y8 = alt.Y("finding:N", sort=order8, title=None, axis=alt.Axis(labelLimit=240, labelOverlap=False))
+        dom8 = [sets["holdout"], sets["test"]]
+        off8 = alt.YOffset("scans:N", sort=dom8)
+        base8 = alt.Chart(LG8).encode(y=y8, yOffset=off8, color=alt.Color("scans:N", scale=alt.Scale(domain=dom8, range=["#d55e00", "#2a78d6"]),
+                                                                          legend=alt.Legend(orient="top", title=None, labelLimit=240)),
+                                      tooltip=["finding", "scans", alt.Tooltip("gain:Q", format="+.3f", title="change"), alt.Tooltip("lo:Q", format="+.3f"),
+                                               alt.Tooltip("hi:Q", format="+.3f"), alt.Tooltip("n_pos:Q", title="positive scans")])
+        zero8 = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#8a8984", strokeDash=[4, 3]).encode(x="x:Q")
+        st.altair_chart((zero8 + base8.mark_rule(strokeWidth=2).encode(x=alt.X("lo:Q", title="Change in AUROC (95% CI)"), x2="hi:Q")
+                         + base8.mark_point(size=60, filled=True, opacity=1).encode(
+                             x="gain:Q", shape=alt.Shape("scans:N", scale=alt.Scale(domain=dom8, range=["diamond", "circle"]), legend=None)))
+                        .properties(height=520), width="stretch")
+        st.caption("Bronchiectasis improves on both sets. Peribronchial thickening improved on RAD test but not on the new scans (28 positives), "
+                   "so that gain is not confirmed.")
+        st.markdown("**Does re-fitting LASS's slice selector on RAD help?**")
+        st.dataframe(pd.DataFrame([{"model": names[k], "slices read": f"{hs['slices_read'][k]:.1f}",
+                                    "AUROC, new scans": f"{HM[(HM.set == 'holdout') & (HM.model == k)].auroc.iloc[0]:.3f}",
+                                    "difference from LASS ★, B": "" if k == "lass_B" else one("holdout", k, "lass_B", 4)}
+                                   for k in ("lass_B", "lass_B_refit", "full_B")]), hide_index=True, width="stretch")
+        rf = pr.loc[("holdout", "lass_B_refit", "lass_B")]
+        st.caption("Rule set in advance: the re-fitted selector replaces the original only if the whole interval is above 0. "
+                   + ("It is, so the re-fitted selector is better on RAD." if rf.lo > 0 else "It is not, so the original selector stays."))
+
+with tab_why:
+    if not A8:
+        st.info("Not analysed yet.")
+    else:
+        X = pd.DataFrame(A8["cross"])
+        g4 = X.set_index(["trained_on", "scored_on"]).macro_auroc
+        drop4, ceil4 = g4["CT-RATE", "CT-RATE"] - g4["CT-RATE", "RAD"], g4["CT-RATE", "CT-RATE"] - g4["RAD", "RAD"]
+        st.markdown("**The same head, trained on 2,286 scans of one dataset and scored on both**")
+        st.markdown(f"From CT-RATE to RAD the score falls by {drop4:.3f}. A head trained on RAD itself still ends {ceil4:.3f} below, so about "
+                    f"{100 * ceil4 / drop4:.0f}% of the drop is a lower ceiling on RAD. Local training can recover the rest.")
+        prim = [c for c in zs["labels_primary"] if c in X]
+        lg = X.melt(["trained_on", "scored_on"], prim, "label", "value")
+        lg["finding"], lg["trained on"] = lg.label.map(nice), lg.trained_on
+        w = X.set_index(["trained_on", "scored_on"])[prim].T
+        order = [nice(n) for n in (w["CT-RATE", "CT-RATE"] - w["RAD", "RAD"]).sort_values(ascending=False).index]
+        cols = st.columns(2, gap="large")
+        for col, tgt, title in zip(cols, ("CT-RATE", "RAD"), ("Scored on CT-RATE validation", "Scored on RAD validation (300 scans)")):
+            f = lg[lg.scored_on == tgt]
+            y = alt.Y("finding:N", sort=order, title=None, axis=alt.Axis(labelLimit=240, labelOverlap=False))
+            rng = f.groupby("finding", as_index=False).value.agg(["min", "max"]).reset_index()
+            xs = alt.Scale(domain=[0.5, 1.0], zero=False)
+            ch = (alt.Chart(rng).mark_rule(strokeWidth=2, color="#c9c8c3").encode(y=y, x=alt.X("min:Q", scale=xs, title="AUROC"), x2="max:Q")
+                  + alt.Chart(f).mark_point(size=80, filled=True, opacity=1).encode(
+                      y=y, x=alt.X("value:Q", scale=xs), tooltip=["finding", "trained on", alt.Tooltip("value:Q", format=".3f", title="AUROC")],
+                      color=alt.Color("trained on:N", scale=alt.Scale(domain=["CT-RATE", "RAD"], range=["#2a78d6", "#d55e00"]), legend=alt.Legend(orient="top")),
+                      shape=alt.Shape("trained on:N", scale=alt.Scale(domain=["CT-RATE", "RAD"], range=["circle", "diamond"]), legend=None)))
+            col.markdown(title)
+            col.altair_chart(ch.properties(height=430), width="stretch")
+        st.caption("Arterial calcification and pericardial effusion: a head that only saw RAD does as well on CT-RATE as CT-RATE's own head, and both "
+                   "score low on RAD. The model has learned the finding; the limit is in RAD's scans or labels. Peribronchial thickening and "
+                   "bronchiectasis: each dataset's head does poorly on the other, so the two disagree. Local training helps bronchiectasis on every RAD set; for "
+                   "peribronchial thickening the new scans do not confirm it. Descriptive; 5-seed ensembles.")
+        AL = pd.DataFrame(A8["align"])
+        a, b = st.columns(2, gap="large")
+        with a:
+            st.markdown("**Shifting RAD's features to look like CT-RATE's does not help**")
+            st.dataframe(pd.DataFrame({"input": AL.input, "AUROC": AL.macro_auroc.round(3),
+                                       "change": ["" if i == 0 else ci(*v) for i, v in enumerate(zip(AL.change, AL.lo, AL.hi))]}), hide_index=True, width="stretch")
+            st.caption("No adaptation, RAD train scans (the models never saw them). No labels are used for the shift.")
+        with b:
+            st.markdown("**Distance between groups in embedding space**")
+            DS = pd.DataFrame(A8["distance"])
+            st.dataframe(pd.DataFrame({"groups": [f"{x}, two random halves" if x == y else f"{x} vs {y}" for x, y in zip(DS.a, DS.b)],
+                                       "Fréchet distance": DS.frechet.round(0).astype(int)}), hide_index=True, width="stretch")
+            st.caption("RAD is further from CT-RATE than CT-RATE's two kernels are from each other.")
+
 with tab_compute:
     GF = 119.3
     fs, ls = zm["full"]["slices_read_mean"], zm["lass"]["slices_read_mean"]
@@ -226,8 +334,9 @@ with tab_limits:
     st.markdown("""
 - **Labels:** both datasets' labels come from automatic report extraction. Of the 14 findings, 9 match exactly and 5 only under
   conditions (arterial and coronary calcification, lung nodule, hiatal hernia, peribronchial thickening).
-- **Size:** RAD test has 360 scans from one centre. Differences under about 0.01 AUROC cannot be resolved.
-- **Validation:** the 300 validation scans choose when training stops as well as the settings, so validation scores run high.
+- **Size:** RAD test has 360 scans and the second check 492, all from one centre. Differences under about 0.01 AUROC cannot be resolved on either alone.
+- **Validation:** the 300 validation scans choose when training stops as well as the settings, so validation scores run high (tab "Second check").
+- **Selector re-fit:** one recipe and one seed for the selector. Another recipe could do better.
 - **LoRA:** one adapter per data share; only the heads are repeated over 5 seeds.
 - **Scope:** these results are for public-to-public transfer. They do not predict how the model does on local hospital data.
 - **Data use:** RAD-ChestCT is licensed CC BY-NC-ND and may not be passed on. This page shows aggregate results only.

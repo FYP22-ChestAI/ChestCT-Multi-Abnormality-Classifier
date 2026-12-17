@@ -4,6 +4,12 @@
 **Scope:** public-to-public transfer only, from CT-RATE (training) to RAD-ChestCT (external test). Nothing here predicts performance on NHRD or any other hospital.
 **Details:** [A3](a3_domain_gap.md) (domain gap), [A4](a4_label_mapping.md) (labels), [A5](a5_zero_shot.md) (no adaptation), [A6](a6_adaptation.md) (adaptation).
 
+> **Update, 17 Dec 2026 ([A8](a8_remaining_questions.md), full record in [external_evaluation.md](external_evaluation.md)).** This page is kept as written before A8. What changed:
+> - On 492 scans never used before, the gain of B for LASS is +0.017; together with RAD test it is **+0.022 [+0.016, +0.029]**, not +0.027.
+> - The gain in peribronchial thickening did not repeat. The one in bronchiectasis did.
+> - Question 4 is now partly answered: about 40% of the drop is a lower ceiling on RAD, about 60% can be recovered by local training.
+> - Limitation 8 is resolved for one recipe: re-fitting the LASS selector on RAD gave no gain.
+
 All scores are macro AUROC over the 14 primary findings on the 360 RAD test scans (342 patients), for 5-seed ensembles, with 95% patient-bootstrap intervals. Differences are paired. RAD test was read once for A5 and once for A6, each time for models and comparisons named in advance.
 
 ## Main results

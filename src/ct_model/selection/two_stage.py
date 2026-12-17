@@ -79,7 +79,9 @@ def _cell_targets(att_list, idx_list, ns, k, n_labels):
 
 
 def train_acquisition(ctx: SelectionContext, teacher, stage1: StageOneBags, device, epochs: int = 25, lr: float = 1e-3,
-                      batch: int = 64, jitter: int = 1, seed: int = 0, log: Callable[[str], None] = say) -> tuple[AcquisitionNet, dict]:
+                      batch: int = 64, jitter: int = 1, seed: int = 0, log: Callable[[str], None] = say,
+                      init: dict | None = None) -> tuple[AcquisitionNet, dict]:
+    """``init``: continue from these weights (they count as epoch 0)."""
     torch.manual_seed(seed)
     C = len(ctx.label_names)
     norm = ctx.reference[0].model.feature_norm.cpu()
@@ -91,6 +93,12 @@ def train_acquisition(ctx: SelectionContext, teacher, stage1: StageOneBags, devi
     steps = epochs * math.ceil(len(tr) / batch)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.1)
     best, best_state, hist = math.inf, None, []
+    if init is not None:
+        net.load_state_dict(init)
+        best = acquisition_kl(net, ctx, "val", va_att, stage1, device)
+        best_state = {k: v.detach().clone() for k, v in net.state_dict().items()}
+        hist.append({"epoch": 0, "val_kl": best})
+        log(f"  acquisition epoch  0 val KL {best:.4f}  (start weights)")
     for ep in range(epochs):
         net.train()
         rng = np.random.default_rng((seed, ep))
