@@ -54,24 +54,34 @@ def forward_bags(model: VolumeClassifier, bags: list[np.ndarray], device, batch_
 
 def train_heads(cfg: ExperimentConfig, n_labels: int, label_names: list[str], train_bag: BagFn, y_train: np.ndarray,
                 val_bags: list[np.ndarray], y_val: np.ndarray, norm_bags: list[np.ndarray], seed: int,
-                device, epochs: int | None = None, log: Callable[[str], None] | None = None) -> VolumeClassifier:
+                device, epochs: int | None = None, log: Callable[[str], None] | None = None,
+                init: dict | None = None, lr: float | None = None) -> VolumeClassifier:
     """Train one seed. ``train_bag(i, epoch, rng)`` gives volume i's bag for that epoch (selection + jitter);
-    ``norm_bags`` fit FeatureNorm (normally the full train bags, as the reference)."""
+    ``norm_bags`` fit FeatureNorm (normally the full train bags, as the reference).
+    ``init``: continue from these weights instead (their FeatureNorm is kept; they count as epoch 0)."""
     torch.manual_seed(seed)
     o = cfg.optim
     epochs = epochs or o.max_epochs
     model = build_model(cfg, norm_bags[0].shape[1], label_names)
-    model.feature_norm.fit(norm_bags)
-    model.head.init_prior(np.nanmean(y_train, axis=0))
+    if init is None:
+        model.feature_norm.fit(norm_bags)
+        model.head.init_prior(np.nanmean(y_train, axis=0))
+    else:
+        model.load_state_dict(init)
     model.to(device)
     loss_fn = LOSSES.build(cfg.loss, train_labels=y_train).to(device)
-    opt = torch.optim.AdamW(_param_groups(model, o.weight_decay), lr=o.lr)
+    opt = torch.optim.AdamW(_param_groups(model, o.weight_decay), lr=lr or o.lr)
     n = len(y_train)
     spe = math.ceil(n / o.batch_size)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_factor(s, round(o.warmup_epochs * spe), spe * epochs))
     yt = torch.from_numpy(np.nan_to_num(y_train, nan=0.0).astype(np.float32))
     ym = torch.from_numpy(~np.isnan(y_train))
     best, best_state = -math.inf, None
+    if init is not None:
+        best = M.summary(y_val, forward_bags(model, val_bags, device)[0])["macro_auroc"]
+        best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        if log:
+            log(f"    epoch  0 val macro AUROC {best:.4f}  (start weights)")
     for ep in range(epochs):
         model.train()
         rng = np.random.default_rng((seed, ep))

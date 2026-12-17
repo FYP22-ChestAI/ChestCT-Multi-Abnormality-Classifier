@@ -137,9 +137,10 @@ def train_scout(cache_train, cache_val, teacher_train, teacher_val, train_ids: l
                 emb_lookup: Callable[[str], np.ndarray] | None, feature_norm, n_labels: int, out_dir: str | Path,
                 device, context: str = "conv", epochs: int = 15, lr: float = 1e-3, batch: int = 8,
                 cos_weight: float = 0.5, seed: int = 0, width: int = 16, log: Callable[[str], None] = say,
-                local_weight: float = 0.0, strata: tuple[int, ...] = (16,), size: int = 64, sharpen: float = 1.0) -> Path:
+                local_weight: float = 0.0, strata: tuple[int, ...] = (16,), size: int = 64, sharpen: float = 1.0,
+                init: dict | None = None) -> Path:
     """Train on every train volume (all slices), keep the epoch with the lowest val KL (+ local_weight * val local KL
-    when the local term is on). Writes scout.pt + log."""
+    when the local term is on). Writes scout.pt + log. ``init``: continue from these weights (they count as epoch 0)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if (out_dir / "scout.pt").is_file():
@@ -147,6 +148,8 @@ def train_scout(cache_train, cache_val, teacher_train, teacher_val, train_ids: l
         return out_dir / "scout.pt"
     torch.manual_seed(seed)
     model = ScoutNet(n_labels, width=width, context=context).to(device)
+    if init is not None:
+        model.load_state_dict(init)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-2)
     steps = epochs * math.ceil(len(train_ids) / batch)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.1)
@@ -159,6 +162,19 @@ def train_scout(cache_train, cache_val, teacher_train, teacher_val, train_ids: l
         return (torch.from_numpy(np.asarray(emb_lookup(vid), np.float32)).to(device) - mean) / std
 
     best, history = math.inf, []
+
+    def save(epoch, val_kl, val_local):
+        torch.save({"model": model.state_dict(), "n_labels": n_labels, "context": context, "width": width,
+                    "epoch": epoch, "val_kl": val_kl, "val_local": val_local, "local_weight": local_weight,
+                    "strata": list(strata), "size": size, "sharpen": sharpen}, out_dir / "scout.pt.tmp")
+
+    if init is not None:
+        val_kl, val_local = evaluate_scout(model, cache_val, teacher_val, val_ids, device, strata=strata, with_local=True,
+                                           sharpen=sharpen)
+        best = val_kl + local_weight * val_local
+        history.append({"epoch": 0, "val_kl": val_kl, "val_local": val_local})
+        save(0, val_kl, val_local)
+        log(f"  scout {context} epoch  0  val KL {val_kl:.4f}  local {val_local:.4f}  (start weights)")
     for ep in range(epochs):
         model.train()
         perm = np.random.default_rng((seed, ep)).permutation(len(train_ids))
@@ -185,9 +201,7 @@ def train_scout(cache_train, cache_val, teacher_train, teacher_val, train_ids: l
         improved = score < best
         if improved:
             best = score
-            torch.save({"model": model.state_dict(), "n_labels": n_labels, "context": context, "width": width,
-                        "epoch": ep + 1, "val_kl": val_kl, "val_local": val_local, "local_weight": local_weight,
-                        "strata": list(strata), "size": size, "sharpen": sharpen}, out_dir / "scout.pt.tmp")
+            save(ep + 1, val_kl, val_local)
         log(f"  scout {context} epoch {ep + 1:2d}  train KL {tot['kl'] / cnt:.4f}  local {tot['local'] / cnt:.4f}  "
             f"cos {tot['cos'] / cnt:.4f}  val KL {val_kl:.4f}  local {val_local:.4f}{'  *best' if improved else ''}")
     (out_dir / "scout.pt.tmp").replace(out_dir / "scout.pt")

@@ -1,4 +1,4 @@
-"""Collect the RAD-ChestCT results (A5, A6) for the demo app and the A7 report into outputs/rad_chestct/app_data.json.
+"""Collect the RAD-ChestCT results (A5, A6, A8) for the demo app and the A7 report into outputs/rad_chestct/app_data.json.
 
     python scripts/rad_chestct/make_app_data.py
 
@@ -15,6 +15,7 @@ import pandas as pd
 
 A5 = Path("outputs/rad_chestct/a5_zero_shot/metrics")
 A6 = Path("outputs/rad_chestct/a6")
+A8 = Path("outputs/rad_chestct/a8")
 OUT = Path("outputs/rad_chestct/app_data.json")
 
 
@@ -50,6 +51,13 @@ def main() -> None:
         t = A6 / "test"
         data["test"] = {"summary": json.loads((t / "summary.json").read_text()),
                         **{k: rows(t / f"{k}.csv") for k in ("gains", "pairs", "per_label", "label_gains", "operating", "compute", "training_time")}}
+    d, h = A8 / "domain", A8 / "holdout"
+    if (d / "cross.csv").is_file():
+        data["a8"] = {**{k: rows(d / f"{k}.csv") for k in ("distance", "align", "cross", "label_definitions")},
+                      "selector": json.loads((A8 / "selector/select.json").read_text()), "holdout": None}
+        if (h / "summary.json").is_file():
+            data["a8"]["holdout"] = {"summary": json.loads((h / "summary.json").read_text()),
+                                     **{k: rows(h / f"{k}.csv") for k in ("models", "pairs", "per_label", "label_gains", "optimism")}}
     OUT.write_text(json.dumps(data, indent=1))
     print(f"-> {OUT}: {len(data['adapt_val'])} validation rows, {len(data['adapters'])} adapters, "
           f"test {'included' if data['test'] else 'not read yet'}")
